@@ -77,7 +77,7 @@ app.get('/api/bootstrap', (req, res) => {
     SELECT c.id, c.name, c.join_code AS joinCode,
            (SELECT COUNT(*) FROM crew_members m WHERE m.crew_id = c.id) AS memberCount
     FROM crews c ORDER BY c.id`).all();
-  const playerCount = db.prepare('SELECT COUNT(*) AS n FROM players').get().n;
+  const playerCount = db.prepare('SELECT COUNT(*) AS n FROM players WHERE removed_at IS NULL').get().n;
   res.json({ crews, playerCount });
 });
 
@@ -118,49 +118,27 @@ app.post('/api/players/reclaim', (req, res) => {
 });
 
 /* Self-removal: a player deletes their own card and personal data.
-   Games they played are removed and the other three players' ratings are
-   restored exactly (same math as a veto). */
+   Their games STAY on record for the other three players, whose ratings do
+   not change — the departed player is anonymized to "Former player" so the
+   game history stays intact without keeping their identity. */
 app.delete('/api/players/:id', (req, res) => {
   const p = getPlayer(Number(req.params.id));
-  if (!p) return bad(res, 404, 'Player not found.');
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const ts = nowIso();
   tx(() => {
-    const counted = db.prepare(
-      "SELECT * FROM games WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)"
-    ).all(p.id, p.id, p.id, p.id);
-    for (const g of counted) {
-      const moves = db.prepare('SELECT * FROM game_moves WHERE game_id = ?').all(g.id);
-      for (const m of moves) {
-        if (m.player_id === p.id) continue;
-        const other = getPlayer(m.player_id);
-        if (!other) continue;
-        const restored = round3(other.ppbr - m.delta);
-        db.prepare('UPDATE players SET ppbr = ?, games_played = MAX(0, games_played - 1) WHERE id = ?')
-          .run(restored, other.id);
-        db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(other.id, g.id, 'veto_reversal', other.ppbr, restored, 'Game removed because a player left PPBR — ratings restored', ts);
-      }
-    }
-    const allGames = db.prepare(
-      'SELECT id FROM games WHERE a1 = ? OR a2 = ? OR b1 = ? OR b2 = ? OR submitted_by = ?'
-    ).all(p.id, p.id, p.id, p.id, p.id);
-    for (const g of allGames) {
-      db.prepare('UPDATE rating_history SET game_id = NULL WHERE game_id = ?').run(g.id);
-      db.prepare('DELETE FROM game_moves WHERE game_id = ?').run(g.id);
-      db.prepare('DELETE FROM games WHERE id = ?').run(g.id);
-    }
-    db.prepare('DELETE FROM activity WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM checkins WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM crew_members WHERE player_id = ?').run(p.id);
-    db.prepare('DELETE FROM players WHERE id = ?').run(p.id);
+    db.prepare('DELETE FROM activity WHERE player_id = ?').run(p.id);
+    db.prepare("UPDATE players SET name = 'Former player', phone = NULL, dupr_id = NULL, photo = NULL, removed_at = ? WHERE id = ?")
+      .run(ts, p.id);
   });
   res.json({ removed: true });
 });
 
 app.get('/api/players/:id', (req, res) => {
   const p = getPlayer(Number(req.params.id));
-  if (!p) return bad(res, 404, 'Player not found.');
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const crews = db.prepare(
     'SELECT c.id, c.name, c.join_code AS joinCode FROM crews c JOIN crew_members m ON m.crew_id = c.id WHERE m.player_id = ? ORDER BY c.id'
   ).all(p.id);
@@ -169,7 +147,7 @@ app.get('/api/players/:id', (req, res) => {
 
 app.post('/api/players/:id/photo', (req, res) => {
   const p = getPlayer(Number(req.params.id));
-  if (!p) return bad(res, 404, 'Player not found.');
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const { photo } = req.body || {};
   if (photo !== null && (typeof photo !== 'string' || !/^data:image\/(jpeg|png);base64,/.test(photo) || photo.length > 3_000_000)) {
     return bad(res, 400, 'That photo could not be saved. Try a different one.');
@@ -180,7 +158,7 @@ app.post('/api/players/:id/photo', (req, res) => {
 
 app.post('/api/players/:id/rebaseline', (req, res) => {
   const p = getPlayer(Number(req.params.id));
-  if (!p) return bad(res, 404, 'Player not found.');
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const { officialDupr } = req.body || {};
   if (!validDupr(officialDupr)) return bad(res, 400, 'Enter your current official DUPR (a number like 3.85).');
   const dupr = round3(Number(officialDupr));

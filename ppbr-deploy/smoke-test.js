@@ -174,26 +174,32 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('player fetch carries no phone field', !('phone' in (await req('GET', `/api/players/${larry.id}`)).json.player));
 
     // 11c. Self-removal: log a fresh game, then remove Test Player Three and
-    // verify the other three are restored exactly and the card is gone.
-    const preGame = {};
-    for (const p of [larry, ...adds]) preGame[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player;
+    // verify the game STAYS for the other three and their ratings do NOT move.
     const game2 = await req('POST', '/api/games', {
       crewId, submittedBy: larry.id, partnerId: adds[0].id, opp1Id: adds[1].id, opp2Id: adds[2].id,
       scoreMine: 11, scoreOpp: 5,
     });
     check('second game logged for removal test', game2.status === 201);
+    const postGame = {};
+    for (const p of [larry, adds[0], adds[1]]) postGame[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player;
     const rm = await req('DELETE', `/api/players/${adds[2].id}`);
     check('self-removal succeeds', rm.status === 200 && rm.json.removed === true);
     const gone = await req('GET', `/api/players/${adds[2].id}`);
-    check('removed player is gone (404)', gone.status === 404);
-    let restoredAll = true;
+    check('removed player card is gone (404)', gone.status === 404);
+    let untouched = true;
     for (const p of [larry, adds[0], adds[1]]) {
       const nowP = (await req('GET', `/api/players/${p.id}`)).json.player;
-      if (nowP.ppbr !== preGame[p.id].ppbr || nowP.gamesPlayed !== preGame[p.id].gamesPlayed) restoredAll = false;
+      if (nowP.ppbr !== postGame[p.id].ppbr || nowP.gamesPlayed !== postGame[p.id].gamesPlayed) untouched = false;
     }
-    check('removal restored the other three players exactly', restoredAll);
+    check('removal leaves the other three players\' ratings untouched', untouched);
+    const myGames2 = await req('GET', `/api/players/${larry.id}/games`);
+    const g2 = (myGames2.json.games || []).find(g => g.id === game2.json.game.id);
+    check('game still visible to the other players after removal', !!g2);
+    check('removed player shows as "Former player" in that game', !!g2 && JSON.stringify(g2).includes('Former player'));
+    const rosterAfterRm = await req('GET', `/api/crews/${crewId}`);
+    check('removed player is off the roster', !rosterAfterRm.json.roster.some(r => r.id === adds[2].id));
     const boot2 = await req('GET', '/api/bootstrap');
-    check('player count drops to 3 after removal', boot2.json.playerCount === 3);
+    check('active player count drops to 3 after removal', boot2.json.playerCount === 3);
 
     // 12. DUPR 0.5 rule (Nov 2026 update): team averages 0.5+ apart, higher-rated
     // team wins -> all four ratings stay exactly where they were.
