@@ -105,14 +105,14 @@ app.post('/api/players/reclaim', (req, res) => {
   const { duprId, phone } = req.body || {};
   const wantId = duprId ? String(duprId).trim().toUpperCase() : '';
   const wantPhone = phoneDigits(phone);
-  if (!wantId && !wantPhone) return bad(res, 400, 'Enter your DUPR ID or the phone number on your card.');
+  if (!wantId && !wantPhone) return bad(res, 400, 'Enter the phone number on your card.');
   const all = db.prepare('SELECT * FROM players').all();
   const matches = all.filter(p => {
     if (wantId && !(p.dupr_id && p.dupr_id.trim().toUpperCase() === wantId)) return false;
     if (wantPhone && phoneDigits(p.phone) !== wantPhone) return false;
     return true;
   });
-  if (!matches.length) return bad(res, 404, 'No card found with that DUPR ID / phone number. Check it and try again — or create your card above.');
+  if (!matches.length) return bad(res, 404, 'No card found with that phone number. Check it and try again — or create your card above.');
   if (matches.length > 1) return bad(res, 409, 'That matches more than one card — ask Larry to sort it out.');
   res.json({ player: publicPlayer(matches[0]) });
 });
