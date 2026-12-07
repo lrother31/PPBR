@@ -354,7 +354,7 @@ function renderSurge() {
   const movers = (crewDetail && crewDetail.dailyMovers) || [];
   const today = crewDetail && crewDetail.surgeToday;
   if (!movers.length) {
-    main.innerHTML = '<p class="muted">No Surge winner yet — the first day of logged games crowns the first one. Biggest one-day PPBR climb takes it.</p>';
+    main.innerHTML = '<p class="muted">No P.I.M.P. yet — the first day of logged games crowns the first one.</p>';
     recent.innerHTML = '';
     return;
   }
@@ -363,7 +363,7 @@ function renderSurge() {
   const isToday = top.date === today;
   main.innerHTML = `
     <div class="surge-winner"><span class="surge-name">${top.name}</span><span class="surge-net">+${fmt(top.net)}</span></div>
-    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${top.games} game${top.games === 1 ? '' : 's'} played${isToday ? '' : ' • today\'s Surge is still up for grabs'}</p>`;
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${top.games} game${top.games === 1 ? '' : 's'} played${isToday ? '' : ' • today\'s P.I.M.P. crown is still up for grabs'}</p>`;
   recent.innerHTML = movers.slice(1).map(m => `
     <div class="surge-row"><span>${dayLabel(m.date)}</span><span class="surge-row-name">${m.name}</span><span class="surge-net-sm">+${fmt(m.net)}</span></div>`).join('');
 }
