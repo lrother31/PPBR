@@ -1,0 +1,111 @@
+'use strict';
+/**
+ * PPBR database layer — SQLite via Node's built-in node:sqlite.
+ * One file DB at data/ppbr.db (override with PPBR_DB env var).
+ *
+ * The app starts BLANK: exactly one crew ("Ocotillo Crew", join code
+ * OCOTILLO-PPBR), zero players, zero games. No seed/sample players, ever.
+ */
+const fs = require('fs');
+const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
+
+const DB_PATH = process.env.PPBR_DB || path.join(__dirname, '..', 'data', 'ppbr.db');
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS crews (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  join_code  TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS players (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name           TEXT NOT NULL,
+  official_dupr  REAL NOT NULL,           -- the official DUPR the player reports (baseline source)
+  dupr_id        TEXT,                    -- optional DUPR ID (disambiguation only)
+  phone          TEXT,                    -- optional
+  ppbr           REAL NOT NULL,           -- current Pickup Pickleball Rating
+  baseline_ppbr  REAL NOT NULL,           -- PPBR at card creation / last rebaseline
+  photo          TEXT,                    -- data URL (JPEG), pilot scale
+  games_played   INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS crew_members (
+  crew_id   INTEGER NOT NULL REFERENCES crews(id),
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  joined_at TEXT NOT NULL,
+  PRIMARY KEY (crew_id, player_id)
+);
+
+CREATE TABLE IF NOT EXISTS games (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  crew_id       INTEGER NOT NULL REFERENCES crews(id),
+  a1 INTEGER NOT NULL REFERENCES players(id),  -- submitter
+  a2 INTEGER NOT NULL REFERENCES players(id),  -- submitter's partner
+  b1 INTEGER NOT NULL REFERENCES players(id),  -- opponent 1
+  b2 INTEGER NOT NULL REFERENCES players(id),  -- opponent 2
+  score_a INTEGER NOT NULL,
+  score_b INTEGER NOT NULL,
+  submitted_by INTEGER NOT NULL REFERENCES players(id),
+  status TEXT NOT NULL DEFAULT 'counted',      -- counted | voided
+  voided_by INTEGER REFERENCES players(id),
+  voided_at TEXT,
+  created_at TEXT NOT NULL                     -- when the SCORE WAS ENTERED (veto clock starts here)
+);
+
+-- Per-player rating movement for one game, so a veto can reverse it exactly.
+CREATE TABLE IF NOT EXISTS game_moves (
+  game_id   INTEGER NOT NULL REFERENCES games(id),
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  delta     REAL NOT NULL,
+  PRIMARY KEY (game_id, player_id)
+);
+
+-- Every change to a player's PPBR. Powers the history graph, trends and audit.
+CREATE TABLE IF NOT EXISTS rating_history (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  player_id   INTEGER NOT NULL REFERENCES players(id),
+  game_id     INTEGER REFERENCES games(id),
+  type        TEXT NOT NULL,  -- baseline | game | veto_reversal | rebaseline
+  ppbr_before REAL,           -- NULL for the initial baseline row
+  ppbr_after  REAL NOT NULL,
+  note        TEXT,
+  created_at  TEXT NOT NULL
+);
+
+-- Crew-visible activity log: joins, vetoes, rebaselines, check-ins.
+CREATE TABLE IF NOT EXISTS activity (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  crew_id    INTEGER REFERENCES crews(id),
+  player_id  INTEGER REFERENCES players(id),
+  type       TEXT NOT NULL,   -- join | veto | rebaseline | checkin | game
+  detail     TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS checkins (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  crew_id    INTEGER NOT NULL REFERENCES crews(id),
+  player_id  INTEGER NOT NULL REFERENCES players(id),
+  venue      TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`);
+
+// --- Seed: the one and only crew. Nothing else. ---
+const nowIso = () => new Date().toISOString();
+const seedCrew = db.prepare('SELECT id FROM crews WHERE join_code = ?').get('OCOTILLO-PPBR');
+if (!seedCrew) {
+  db.prepare('INSERT INTO crews (name, join_code, created_at) VALUES (?, ?, ?)')
+    .run('Ocotillo Crew', 'OCOTILLO-PPBR', nowIso());
+}
+
+module.exports = { db, DB_PATH, nowIso };

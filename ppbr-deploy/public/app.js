@@ -1,0 +1,716 @@
+'use strict';
+/* PPBR standalone — mobile web client. Vanilla JS, talks to /api on same origin. */
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get meId() { return localStorage.getItem('ppbr_player_id'); },
+  set meId(v) { v ? localStorage.setItem('ppbr_player_id', v) : localStorage.removeItem('ppbr_player_id'); },
+};
+
+let me = null;            // my player (publicPlayer shape)
+let myCrews = [];         // crews I belong to
+let crewDetail = null;    // current crew detail {crew, roster, activity}
+let myGames = [];
+let myHistory = [];
+let graphMode = 'day';    // 'day' is the DEFAULT view
+let picks = { partner: null, opps: [] };
+let pendingJoinCode = null;
+
+const DISCLAIMER_SHORT = 'PPBR is unofficial — games logged here never affect your official DUPR.';
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+  return data;
+}
+
+function toast(msg, ms = 2600) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast._h);
+  toast._h = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+function initials(name) {
+  return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+}
+function fmt(n) { return Number(n).toFixed(2); }
+function trendHtml(v) {
+  if (v > 0.0005) return `<span class="up">▲ +${fmt(v)}</span>`;
+  if (v < -0.0005) return `<span class="down">▼ ${fmt(v)}</span>`;
+  return `<span class="flat">→ 0.00</span>`;
+}
+function avatarHtml(p, cls = '') {
+  if (p.photo) return `<img class="${cls}" src="${p.photo}" alt="${p.firstName}">`;
+  return `<div class="tile-initials ${cls}">${initials(p.name)}</div>`;
+}
+function currentCrew() { return myCrews[0] || null; }
+
+/* ================= INIT ================= */
+
+async function init() {
+  const m = location.pathname.match(/^\/join\/(.+)$/);
+  if (m) pendingJoinCode = decodeURIComponent(m[1]).trim().toUpperCase();
+
+  if (store.meId) {
+    try {
+      const data = await api(`/api/players/${store.meId}`);
+      me = data.player; myCrews = data.crews;
+    } catch { store.meId = null; }
+  }
+  if (me) {
+    if (pendingJoinCode) { await joinCrew(pendingJoinCode, true); pendingJoinCode = null; }
+    await showApp();
+  } else {
+    showOnboarding();
+  }
+  wireEvents();
+}
+
+function showOnboarding() {
+  $('view-onboard').classList.remove('hidden');
+  $('tabbar').classList.add('hidden');
+  if (pendingJoinCode) {
+    $('join-banner').classList.remove('hidden');
+    $('join-banner-text').textContent =
+      `Create your player card below and you'll be added to the crew instantly — no approval needed. (${DISCLAIMER_SHORT})`;
+    $('ob-code').value = pendingJoinCode;
+  }
+}
+
+async function showApp() {
+  $('view-onboard').classList.add('hidden');
+  $('tabbar').classList.remove('hidden');
+  await refreshAll();
+  switchView('home');
+}
+
+async function refreshAll() {
+  if (!me) return;
+  const data = await api(`/api/players/${me.id}`);
+  me = data.player; myCrews = data.crews;
+  const crew = currentCrew();
+  if (crew) {
+    crewDetail = await api(`/api/crews/${crew.id}`);
+  } else {
+    crewDetail = null;
+  }
+  const g = await api(`/api/players/${me.id}/games`);
+  myGames = g.games;
+  const h = await api(`/api/players/${me.id}/history`);
+  myHistory = h.history;
+  renderHome(); renderLog(); renderCrew();
+}
+
+/* ================= VIEWS ================= */
+
+function switchView(name) {
+  for (const v of ['home', 'log', 'crew']) {
+    $(`view-${v}`).classList.toggle('hidden', v !== name);
+  }
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
+  window.scrollTo({ top: 0 });
+}
+
+/* ================= HOME ================= */
+
+function renderHome() {
+  if (!me) return;
+  const av = $('my-avatar');
+  av.innerHTML = me.photo
+    ? `<img src="${me.photo}" alt="Your photo">`
+    : `<span class="initials">${initials(me.name)}</span>`;
+  $('my-name').textContent = me.name;
+  const crewNames = myCrews.map(c => c.name).join(', ') || 'No crew yet — join with a code on the Crew tab';
+  $('my-meta').textContent = `${crewNames} • ${me.gamesPlayed} game${me.gamesPlayed === 1 ? '' : 's'} logged`;
+  $('my-ppbr').textContent = fmt(me.ppbr);
+  $('my-dupr').textContent = fmt(me.officialDupr);
+  $('trend7').innerHTML = trendHtml(me.trend7);
+  $('trend14').innerHTML = trendHtml(me.trend14);
+  renderGames();
+  renderGraph();
+}
+
+function timeLeft(iso) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return 'veto window closed';
+  const h = Math.floor(ms / 3600000), m = Math.round((ms % 3600000) / 60000);
+  return `${h}h ${m}m left to veto`;
+}
+
+function renderGames() {
+  const wrap = $('my-games');
+  if (!myGames.length) {
+    wrap.innerHTML = '<p class="muted">No games yet. Log your first one on the Log game tab.</p>';
+    return;
+  }
+  wrap.innerHTML = '';
+  for (const g of myGames) {
+    const div = document.createElement('div');
+    div.className = 'game-row';
+    const delta = g.myDelta !== null && g.status === 'counted'
+      ? ` • <span class="${g.myDelta >= 0 ? 'up' : 'down'}">${g.myDelta >= 0 ? '+' : ''}${fmt(g.myDelta)} PPBR</span>`
+      : '';
+    div.innerHTML = `
+      <div class="game-teams">${g.teamA.join(' & ')} <span class="muted">vs</span> ${g.teamB.join(' & ')} — ${g.scoreA}–${g.scoreB}
+        <span class="badge ${g.status}">${g.status === 'counted' ? 'Counts' : 'Voided'}</span></div>
+      <div class="game-meta">${new Date(g.createdAt).toLocaleString()}${delta}
+        ${g.status === 'voided' ? ` • Voided by ${g.voidedByName || 'a player'} — ratings reversed` : ` • ${timeLeft(g.vetoExpiresAt)}`}</div>`;
+    if (g.canVeto) {
+      const b = document.createElement('button');
+      b.className = 'btn veto-btn';
+      b.textContent = "Don't count this game (veto)";
+      b.onclick = () => vetoGame(g.id);
+      div.appendChild(b);
+    }
+    wrap.appendChild(div);
+  }
+}
+
+async function vetoGame(gameId) {
+  if (!confirm("Void this game for everyone? The rating changes will be reversed for all four players. No reason needed.")) return;
+  try {
+    await api(`/api/games/${gameId}/veto`, { method: 'POST', body: { playerId: me.id } });
+    toast('Game voided — ratings reversed for all four players.');
+    await refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+/* ================= GRAPH ================= */
+
+function dayKey(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function graphPoints() {
+  // Returns [{label, value, detail, games?, net?}] depending on graphMode.
+  if (graphMode === 'match') {
+    return myHistory.map((r, i) => ({
+      label: new Date(r.createdAt).toLocaleDateString(),
+      value: r.ppbrAfter,
+      detail: `${new Date(r.createdAt).toLocaleString()} — PPBR ${fmt(r.ppbrAfter)}` +
+        (r.ppbrBefore !== null ? ` (${r.ppbrAfter - r.ppbrBefore >= 0 ? '+' : ''}${fmt(r.ppbrAfter - r.ppbrBefore)})` : ' (baseline)') +
+        (r.note ? ` • ${r.note}` : ''),
+    }));
+  }
+  // Day by day: one point per day played, PPBR at end of that day.
+  const days = new Map();
+  for (const r of myHistory) {
+    const k = dayKey(r.createdAt);
+    if (!days.has(k)) days.set(k, { rows: [], start: r.ppbrBefore, end: r.ppbrAfter, games: 0 });
+    const d = days.get(k);
+    d.rows.push(r);
+    if (d.start === null || d.start === undefined) d.start = r.ppbrBefore;
+    d.end = r.ppbrAfter;
+    if (r.type === 'game') d.games += 1;
+  }
+  const out = [];
+  let prevEnd = null;
+  for (const [k, d] of days) {
+    const start = (d.start !== null && d.start !== undefined) ? d.start : (prevEnd !== null ? prevEnd : d.end);
+    const net = d.end - start;
+    out.push({
+      label: new Date(k + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      value: d.end, games: d.games, start, net,
+      detail: `${new Date(k + 'T12:00:00').toLocaleDateString()} — ended the day at ${fmt(d.end)} (started ${fmt(start)}, net ${net >= 0 ? '+' : ''}${fmt(net)}, ${d.games} game${d.games === 1 ? '' : 's'})`,
+    });
+    prevEnd = d.end;
+  }
+  return out;
+}
+
+function renderGraph() {
+  $('graph-day').classList.toggle('active', graphMode === 'day');
+  $('graph-match').classList.toggle('active', graphMode === 'match');
+  const wrap = $('graph-wrap');
+  const list = $('day-list');
+  const pts = graphPoints();
+  if (!pts.length) {
+    wrap.innerHTML = '<p class="muted">Your line graph will appear here once you log games.</p>';
+    list.innerHTML = '';
+    return;
+  }
+  const W = 520, H = 190, PAD = 28;
+  const vals = pts.map(p => p.value).concat([me.baselinePpbr]);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  if (max - min < 0.1) { max += 0.05; min -= 0.05; }
+  const x = (i) => pts.length === 1 ? W / 2 : PAD + (i * (W - 2 * PAD)) / (pts.length - 1);
+  const y = (v) => H - PAD - ((v - min) / (max - min)) * (H - 2 * PAD);
+  const line = pts.map((p, i) => `${x(i)},${y(p.value)}`).join(' ');
+  const baseY = y(me.baselinePpbr);
+  wrap.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="PPBR history graph">
+      <line x1="${PAD}" y1="${baseY}" x2="${W - PAD}" y2="${baseY}" stroke="#b9c8be" stroke-dasharray="5 5"/>
+      <text x="${W - PAD}" y="${baseY - 5}" text-anchor="end" font-size="11" fill="#5c6f63">baseline ${fmt(me.baselinePpbr)}</text>
+      <polyline points="${line}" fill="none" stroke="#1d9e57" stroke-width="3" stroke-linejoin="round"/>
+      ${pts.map((p, i) => `<circle class="gpoint" data-i="${i}" cx="${x(i)}" cy="${y(p.value)}" r="7" fill="#14703d" stroke="#fff" stroke-width="2"/>`).join('')}
+      <text x="${PAD}" y="14" font-size="11" fill="#5c6f63">${fmt(max)}</text>
+      <text x="${PAD}" y="${H - 6}" font-size="11" fill="#5c6f63">${fmt(min)}</text>
+    </svg>`;
+  wrap.querySelectorAll('.gpoint').forEach(c => {
+    c.addEventListener('click', () => { $('graph-detail').textContent = pts[Number(c.dataset.i)].detail; });
+  });
+  if (pts.length) $('graph-detail').textContent = pts[pts.length - 1].detail;
+  // Per-day list (day view only)
+  if (graphMode === 'day') {
+    list.innerHTML = pts.map(p => `
+      <div class="day-row"><span>${p.label} • ${p.games} game${p.games === 1 ? '' : 's'}</span>
+      <span>${fmt(p.start)} → ${fmt(p.value)}</span>
+      <span class="d-net ${p.net > 0.0005 ? 'up' : p.net < -0.0005 ? 'down' : 'flat'}">${p.net >= 0 ? '+' : ''}${fmt(p.net)}</span></div>`).join('');
+  } else {
+    list.innerHTML = '';
+  }
+}
+
+/* ================= LOG GAME ================= */
+
+function rosterOthers() {
+  if (!crewDetail) return [];
+  const q = ($('log-search').value || '').toLowerCase();
+  return crewDetail.roster.filter(p => p.id !== me.id && p.name.toLowerCase().includes(q));
+}
+
+function tileFor(p, role) {
+  const b = document.createElement('button');
+  b.className = 'tile';
+  let badge = '';
+  if (picks.partner === p.id) { b.classList.add('selected-partner'); badge = '<span class="badge role-partner">PARTNER</span>'; }
+  if (picks.opps.includes(p.id)) { b.classList.add('selected-opp'); badge = `<span class="badge role-opp">OPPONENT ${picks.opps.indexOf(p.id) + 1}</span>`; }
+  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${p.firstName}</div><div class="tile-ppbr">PPBR ${fmt(p.ppbr)}</div>${badge}`;
+  b.onclick = () => pickPlayer(p.id, role);
+  return b;
+}
+
+function pickPlayer(id, role) {
+  if (role === 'partner') {
+    if (picks.partner === id) picks.partner = null;
+    else if (picks.opps.includes(id)) { toast('They\'re already picked as an opponent.'); return; }
+    else picks.partner = id;
+  } else {
+    if (picks.opps.includes(id)) picks.opps = picks.opps.filter(x => x !== id);
+    else if (picks.partner === id) { toast('They\'re already picked as your partner.'); return; }
+    else if (picks.opps.length >= 2) { toast('You already have two opponents — tap one to remove them first.'); return; }
+    else picks.opps.push(id);
+  }
+  renderLog();
+}
+
+function slotText() {
+  const byId = (id) => crewDetail.roster.find(p => p.id === id);
+  const ps = $('partner-slot'), os = $('opp-slot');
+  if (picks.partner) {
+    const p = byId(picks.partner);
+    ps.innerHTML = `<strong>${p.name}</strong> — PPBR ${fmt(p.ppbr)} <span class="badge role-partner">YOUR PARTNER</span>`;
+  } else ps.textContent = 'No partner picked yet — tap a tile below.';
+  if (picks.opps.length) {
+    os.innerHTML = picks.opps.map(id => { const p = byId(id); return `<strong>${p.name}</strong> — PPBR ${fmt(p.ppbr)}`; }).join(' & ') + ' <span class="badge role-opp">OPPONENTS</span>';
+  } else os.textContent = 'No opponents picked yet — tap two tiles below.';
+}
+
+function renderLog() {
+  const partnerTiles = $('partner-tiles'), oppTiles = $('opp-tiles');
+  partnerTiles.innerHTML = ''; oppTiles.innerHTML = '';
+  if (!crewDetail) {
+    partnerTiles.innerHTML = '<p class="muted">Join a crew first (Crew tab) to log games.</p>';
+    return;
+  }
+  slotText();
+  const others = rosterOthers();
+  if (!others.length) {
+    partnerTiles.innerHTML = '<p class="muted">No other players yet — quick-add someone below, or invite the crew from the Crew tab.</p>';
+    return;
+  }
+  for (const p of others) {
+    partnerTiles.appendChild(tileFor(p, 'partner'));
+    oppTiles.appendChild(tileFor(p, 'opp'));
+  }
+}
+
+/* ================= CREW ================= */
+
+function joinUrl(code) { return `${location.origin}/join/${code}`; }
+
+function renderCrew() {
+  const crew = currentCrew();
+  if (!crew || !crewDetail) {
+    $('invite-crew-name').textContent = 'a crew';
+    $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet. Enter the crew join code <strong>OCOTILLO-PPBR</strong> on the sign-up screen, or ask Larry for the invite link.</p>';
+    $('activity').innerHTML = '';
+    return;
+  }
+  $('invite-crew-name').textContent = crew.name;
+  $('invite-code').textContent = crew.joinCode;
+  $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
+  $('roster-title').textContent = `${crew.name} roster`;
+  const wrap = $('roster');
+  wrap.innerHTML = '';
+  if (!crewDetail.roster.length) {
+    wrap.innerHTML = '<p class="muted">Nobody here yet — share the invite above to get the pilot going.</p>';
+  }
+  for (const p of crewDetail.roster) {
+    const row = document.createElement('div');
+    row.className = 'roster-row';
+    row.innerHTML = `
+      ${avatarHtml(p)}
+      <div class="roster-info">
+        <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
+        <div class="muted small">DUPR ${fmt(p.officialDupr)} • ${p.gamesPlayed} games ${p.checkedInToday ? '• <span class="checkedin">CHECKED IN TODAY</span>' : ''}</div>
+      </div>
+      <div>
+        <div class="roster-ppbr">${fmt(p.ppbr)}</div>
+        <div class="small" style="text-align:right">7d ${trendHtml(p.trend7)} · 14d ${trendHtml(p.trend14)}</div>
+      </div>`;
+    wrap.appendChild(row);
+  }
+  const act = $('activity');
+  act.innerHTML = crewDetail.activity.length
+    ? crewDetail.activity.map(a => `<div class="activity-row">${a.detail}<div class="game-meta">${new Date(a.createdAt).toLocaleString()}</div></div>`).join('')
+    : '<p class="muted">No activity yet.</p>';
+}
+
+async function joinCrew(code, silent = false) {
+  try {
+    const data = await api('/api/crews/join', { method: 'POST', body: { playerId: me.id, code } });
+    if (!silent) toast(data.alreadyMember ? `You're already in ${data.crew.name}.` : `Welcome to ${data.crew.name}! You're in — no approval needed.`);
+    const d = await api(`/api/players/${me.id}`);
+    myCrews = d.crews;
+    return true;
+  } catch (e) {
+    if (!silent) toast(e.message);
+    return false;
+  }
+}
+
+/* ================= ACTIONS ================= */
+
+async function submitGame() {
+  const err = $('log-error');
+  err.classList.add('hidden');
+  if (!currentCrew()) { err.textContent = 'Join a crew first (Crew tab).'; err.classList.remove('hidden'); return; }
+  if (!picks.partner || picks.opps.length !== 2) {
+    err.textContent = 'Pick your partner and both opponents first.';
+    err.classList.remove('hidden'); return;
+  }
+  const sm = Number($('score-us').textContent), so = Number($('score-them').textContent);
+  if (sm === so) {
+    err.textContent = "A pickleball game can't end in a tie — fix the score before submitting.";
+    err.classList.remove('hidden'); return;
+  }
+  if (sm === 0 && so === 0) {
+    err.textContent = 'Enter the score first.';
+    err.classList.remove('hidden'); return;
+  }
+  try {
+    const data = await api('/api/games', {
+      method: 'POST',
+      body: {
+        crewId: currentCrew().id, submittedBy: me.id,
+        partnerId: picks.partner, opp1Id: picks.opps[0], opp2Id: picks.opps[1],
+        scoreMine: sm, scoreOpp: so,
+      },
+    });
+    const moves = data.players.map(p => `${p.firstName} → ${fmt(p.ppbr)}`).join(' • ');
+    const done = $('log-done');
+    done.textContent = `Game counted! ${sm}–${so}. New PPBRs: ${moves}. Anyone in the game can veto it within 24 hours.`;
+    done.classList.remove('hidden');
+    picks = { partner: null, opps: [] };
+    $('score-us').textContent = '0';
+    $('score-them').textContent = '0';
+    await refreshAll();
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove('hidden');
+  }
+}
+
+async function quickAdd(asOpponentFallback = true) {
+  const name = $('qa-name').value.trim();
+  const dupr = $('qa-dupr').value;
+  const msg = $('qa-msg');
+  if (!currentCrew()) { msg.textContent = 'Join a crew first.'; return; }
+  try {
+    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr } });
+    msg.textContent = data.existing ? `${data.player.name} is already in the crew — picked them for this game.` : `${data.player.name} added to the crew and picked for this game.`;
+    $('qa-name').value = ''; $('qa-dupr').value = '';
+    await refreshAll();
+    const id = data.player.id;
+    if (!picks.partner && id !== me.id) picks.partner = id;
+    else if (picks.opps.length < 2 && !picks.opps.includes(id) && picks.partner !== id) picks.opps.push(id);
+    renderLog();
+  } catch (e) { msg.textContent = e.message; }
+}
+
+async function addRegular() {
+  const name = $('ar-name').value.trim();
+  const dupr = $('ar-dupr').value;
+  const msg = $('ar-msg');
+  if (!currentCrew()) { msg.textContent = 'Join a crew first.'; return; }
+  try {
+    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr } });
+    msg.textContent = data.existing ? `${data.player.name} is already in the crew.` : `${data.player.name} added to ${currentCrew().name}.`;
+    $('ar-name').value = ''; $('ar-dupr').value = '';
+    await refreshAll();
+  } catch (e) { msg.textContent = e.message; }
+}
+
+async function shareText(text, url) {
+  if (navigator.share) {
+    try { await navigator.share({ title: 'PPBR — Pickup Pickleball Rating', text, url }); return; }
+    catch { /* user cancelled or share failed — fall through to copy */ }
+  }
+  try {
+    await navigator.clipboard.writeText(url ? `${text} ${url}` : text);
+    toast('Copied — paste it anywhere to share.');
+  } catch { toast('Copy this: ' + (url || text)); }
+}
+
+/* ================= PHOTO EDITOR =================
+ * Anti-distortion design (learned the hard way on iPhone):
+ * - The photo is DOWNLOADED INTO A WORKING CANVAS capped at 1024px on its
+ *   longest side. The editor only ever displays that downscaled copy.
+ * - The <img> is sized in explicit pixels and moved with translate() only —
+ *   scale is UNIFORM (single zoom factor applied to both width and height),
+ *   so non-uniform distortion is impossible.
+ * - The saved avatar is rendered from the working canvas crop at 512x512.
+ */
+const PE = { work: null, workUrl: null, z: 1, tx: 0, ty: 0, stage: 0, pointers: new Map(), pinchD: 0, pinchZ: 1 };
+
+function peScale() {
+  const base = Math.max(PE.stage / PE.work.width, PE.stage / PE.work.height);
+  return base * PE.z;
+}
+function peClamp() {
+  const s = peScale();
+  const w = PE.work.width * s, h = PE.work.height * s;
+  PE.tx = Math.min(0, Math.max(PE.stage - w, PE.tx));
+  PE.ty = Math.min(0, Math.max(PE.stage - h, PE.ty));
+}
+function peRender() {
+  if (!PE.work) return;
+  const s = peScale();
+  const img = $('pe-img');
+  img.style.width = `${PE.work.width * s}px`;
+  img.style.height = `${PE.work.height * s}px`;
+  img.style.transform = `translate(${PE.tx}px, ${PE.ty}px)`;
+  // live circular preview drawn from the same crop
+  const prev = document.createElement('canvas');
+  prev.width = prev.height = 128;
+  const crop = peCropRect();
+  prev.getContext('2d').drawImage(PE.work, crop.x, crop.y, crop.size, crop.size, 0, 0, 128, 128);
+  $('pe-preview-img').src = prev.toDataURL('image/png');
+}
+function peCropRect() {
+  const s = peScale();
+  return { x: -PE.tx / s, y: -PE.ty / s, size: PE.stage / s };
+}
+function peZoomAt(newZ, cx, cy) {
+  const s0 = peScale();
+  const wx = (cx - PE.tx) / s0, wy = (cy - PE.ty) / s0; // work coords under the focal point
+  PE.z = Math.min(4, Math.max(1, newZ));
+  const s1 = peScale();
+  PE.tx = cx - wx * s1;
+  PE.ty = cy - wy * s1;
+  $('pe-slider').value = PE.z;
+  peClamp(); peRender();
+}
+
+function openPhotoEditorFromFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1024;
+      const r = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * r));
+      c.height = Math.max(1, Math.round(img.naturalHeight * r));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      PE.work = c;
+      PE.workUrl = c.toDataURL('image/jpeg', 0.92);
+      $('pe-img').src = PE.workUrl;
+      $('photo-modal').classList.remove('hidden');
+      requestAnimationFrame(() => {
+        PE.stage = $('pe-stage').clientWidth;
+        PE.z = 1; $('pe-slider').value = 1;
+        const s = peScale();
+        PE.tx = (PE.stage - PE.work.width * s) / 2;
+        PE.ty = (PE.stage - PE.work.height * s) / 2;
+        peClamp(); peRender();
+      });
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function peSave() {
+  const out = document.createElement('canvas');
+  out.width = out.height = 512;
+  const crop = peCropRect();
+  out.getContext('2d').drawImage(PE.work, crop.x, crop.y, crop.size, crop.size, 0, 0, 512, 512);
+  const dataUrl = out.toDataURL('image/jpeg', 0.88);
+  try {
+    const data = await api(`/api/players/${me.id}/photo`, { method: 'POST', body: { photo: dataUrl } });
+    me = data.player;
+    $('photo-modal').classList.add('hidden');
+    toast('Photo saved — it\'s on your tile now.');
+    await refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+/* ================= EVENTS ================= */
+
+function wireEvents() {
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
+
+  $('ob-create').addEventListener('click', async () => {
+    const err = $('ob-error');
+    err.classList.add('hidden');
+    try {
+      const data = await api('/api/players', {
+        method: 'POST',
+        body: {
+          name: $('ob-name').value, officialDupr: $('ob-dupr').value,
+          duprId: $('ob-duprid').value, phone: $('ob-phone').value,
+        },
+      });
+      me = data.player;
+      store.meId = String(me.id);
+      const code = pendingJoinCode || $('ob-code').value.trim();
+      if (code) await joinCrew(code, true);
+      pendingJoinCode = null;
+      toast('Card created — welcome to PPBR!');
+      await showApp();
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove('hidden');
+    }
+  });
+
+  $('ob-join').addEventListener('click', async () => {
+    const msg = $('ob-join-msg');
+    if (!me) { msg.textContent = 'Create your player card first (above) — then the code joins you instantly.'; return; }
+    const ok = await joinCrew($('ob-code').value.trim());
+    if (ok) { msg.textContent = 'You\'re in!'; await showApp(); }
+  });
+
+  $('graph-day').addEventListener('click', () => { graphMode = 'day'; renderGraph(); });
+  $('graph-match').addEventListener('click', () => { graphMode = 'match'; renderGraph(); });
+  $('log-search').addEventListener('input', renderLog);
+
+  document.querySelectorAll('.step-btn').forEach(b => b.addEventListener('click', () => {
+    const el = $(b.dataset.target);
+    const v = Math.min(30, Math.max(0, Number(el.textContent) + Number(b.dataset.d)));
+    el.textContent = String(v);
+    $('log-done').classList.add('hidden');
+  }));
+  $('btn-submit-game').addEventListener('click', submitGame);
+  $('qa-add').addEventListener('click', () => quickAdd());
+  $('ar-add').addEventListener('click', addRegular);
+
+  $('btn-checkin').addEventListener('click', async () => {
+    if (!currentCrew()) { toast('Join a crew first.'); return; }
+    try {
+      await api('/api/checkins', { method: 'POST', body: { playerId: me.id, crewId: currentCrew().id, venue: 'Life Time – Ocotillo' } });
+      $('checkin-msg').textContent = 'Checked in at Life Time – Ocotillo. Your crew can see you\'re here.';
+      await refreshAll();
+    } catch (e) { toast(e.message); }
+  });
+
+  $('btn-share-trend').addEventListener('click', () => {
+    const arrow = (v) => v > 0.0005 ? `▲ +${fmt(v)}` : v < -0.0005 ? `▼ ${fmt(v)}` : '→ 0.00';
+    const text =
+      `🏓 My PPBR trend — ${me.name}\n` +
+      `PPBR ${fmt(me.ppbr)} (official DUPR ${fmt(me.officialDupr)})\n` +
+      `Last 7 days: ${arrow(me.trend7)} • Last 14 days: ${arrow(me.trend14)}\n` +
+      `PPBR is the unofficial pickup rating — if these games had counted, here's what my DUPR would have done.`;
+    shareText(text);
+  });
+
+  $('btn-rebaseline').addEventListener('click', async () => {
+    const msg = $('rb-msg');
+    try {
+      const data = await api(`/api/players/${me.id}/rebaseline`, { method: 'POST', body: { officialDupr: $('rb-dupr').value } });
+      me = data.player;
+      msg.textContent = `Rebaselined — your PPBR is now ${fmt(me.ppbr)}, synced to your official DUPR. Logged for your crew.`;
+      await refreshAll();
+    } catch (e) { msg.textContent = e.message; }
+  });
+
+  $('btn-startover').addEventListener('click', () => {
+    if (!confirm('Clear this phone\'s card and go back to the blank sign-up? Your card stays on the crew roster.')) return;
+    store.meId = null;
+    location.href = '/';
+  });
+
+  $('btn-copy-code').addEventListener('click', async () => {
+    const crew = currentCrew(); if (!crew) return;
+    try { await navigator.clipboard.writeText(crew.joinCode); $('invite-msg').textContent = 'Join code copied.'; }
+    catch { $('invite-msg').textContent = `Join code: ${crew.joinCode}`; }
+  });
+  $('btn-share-invite').addEventListener('click', () => {
+    const crew = currentCrew(); if (!crew) return;
+    const url = joinUrl(crew.joinCode);
+    const text =
+      `Join my PPBR crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
+      `PPBR is the unofficial pickup pickleball rating: games here never affect your official DUPR — your DUPR is only your starting number.`;
+    shareText(text, url);
+  });
+
+  // Photo: tap my avatar -> file picker -> adjust step -> save.
+  $('my-avatar').addEventListener('click', () => { $('photo-file').click(); });
+  $('photo-file').addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) openPhotoEditorFromFile(e.target.files[0]);
+    e.target.value = '';
+  });
+  $('pe-cancel').addEventListener('click', () => $('photo-modal').classList.add('hidden'));
+  $('pe-save').addEventListener('click', peSave);
+  $('pe-remove').addEventListener('click', async () => {
+    try {
+      const data = await api(`/api/players/${me.id}/photo`, { method: 'POST', body: { photo: null } });
+      me = data.player;
+      $('photo-modal').classList.add('hidden');
+      await refreshAll();
+    } catch (e) { toast(e.message); }
+  });
+  $('pe-slider').addEventListener('input', (e) => {
+    peZoomAt(Number(e.target.value), PE.stage / 2, PE.stage / 2);
+  });
+  const stage = $('pe-stage');
+  stage.addEventListener('pointerdown', (e) => {
+    stage.setPointerCapture(e.pointerId);
+    PE.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (PE.pointers.size === 2) {
+      const [a, b] = [...PE.pointers.values()];
+      PE.pinchD = Math.hypot(a.x - b.x, a.y - b.y);
+      PE.pinchZ = PE.z;
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!PE.pointers.has(e.pointerId) || !PE.work) return;
+    const prev = PE.pointers.get(e.pointerId);
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    PE.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (PE.pointers.size === 1) {
+      PE.tx += dx; PE.ty += dy; peClamp(); peRender();
+    } else if (PE.pointers.size === 2) {
+      const [a, b] = [...PE.pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const rect = stage.getBoundingClientRect();
+      const cx = (a.x + b.x) / 2 - rect.left, cy = (a.y + b.y) / 2 - rect.top;
+      if (PE.pinchD > 0) peZoomAt(PE.pinchZ * (d / PE.pinchD), cx, cy);
+    }
+  });
+  const endPointer = (e) => PE.pointers.delete(e.pointerId);
+  stage.addEventListener('pointerup', endPointer);
+  stage.addEventListener('pointercancel', endPointer);
+}
+
+init();

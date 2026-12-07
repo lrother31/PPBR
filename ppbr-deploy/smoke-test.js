@@ -1,0 +1,177 @@
+'use strict';
+/* Smoke test for PPBR standalone. Spawns the server on a scratch DB/port,
+ * walks the pilot flow over HTTP, and asserts every step. */
+const { spawn } = require('child_process');
+const fs = require('fs');
+const { computeDeltas } = require('./lib/engine');
+
+const PORT = 3219;
+const BASE = `http://127.0.0.1:${PORT}`;
+const DB = '/tmp/ppbr-smoke.db';
+for (const suffix of ['', '-wal', '-shm', '-journal']) { try { fs.unlinkSync(DB + suffix); } catch {} }
+
+let failures = 0;
+function check(name, cond, extra = '') {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? ' — ' + extra : ''}`);
+  if (!cond) failures++;
+}
+async function req(method, path, body) {
+  const res = await fetch(BASE + path, {
+    method, headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null; try { json = JSON.parse(text); } catch {}
+  return { status: res.status, json, text, headers: res.headers };
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const server = spawn('node', ['server.js'], {
+    cwd: __dirname,
+    env: { ...process.env, PORT: String(PORT), PPBR_DB: DB },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  server.stderr.on('data', d => process.stderr.write('[server] ' + d));
+  try {
+    // wait for listen
+    let up = false;
+    for (let i = 0; i < 50 && !up; i++) {
+      try { const r = await fetch(BASE + '/api/bootstrap'); up = r.ok; } catch { await sleep(200); }
+    }
+    check('server starts and answers', up);
+
+    // 1. Blank start: one crew, zero players
+    const boot = await req('GET', '/api/bootstrap');
+    check('blank start: exactly one crew', boot.json.crews.length === 1);
+    check('blank start: crew is Ocotillo Crew / OCOTILLO-PPBR',
+      boot.json.crews[0].name === 'Ocotillo Crew' && boot.json.crews[0].joinCode === 'OCOTILLO-PPBR');
+    check('blank start: zero players', boot.json.playerCount === 0);
+    check('blank start: zero crew members', boot.json.crews[0].memberCount === 0);
+
+    // 2. Join URL serves the join page
+    const joinPage = await fetch(BASE + '/join/OCOTILLO-PPBR');
+    const joinHtml = await joinPage.text();
+    check('GET /join/OCOTILLO-PPBR serves the app page', joinPage.status === 200 && joinHtml.includes('Create your player card'));
+    const homePage = await fetch(BASE + '/');
+    check('GET / serves the app page', homePage.status === 200);
+
+    // 3. Create a player (baseline = official DUPR)
+    const p1 = await req('POST', '/api/players', { name: 'Larry Rother', officialDupr: 4.03, duprId: 'PW29DG' });
+    check('create player returns 201', p1.status === 201);
+    check('baseline PPBR equals official DUPR', p1.json.player.ppbr === 4.03);
+    const larry = p1.json.player;
+
+    // 4. Join crew with a LOWERCASE code — instant, no approval
+    const join = await req('POST', '/api/crews/join', { playerId: larry.id, code: 'ocotillo-ppbr' });
+    check('join with lowercase code succeeds', join.status === 201 && join.json.alreadyMember === false);
+    const badJoin = await req('POST', '/api/crews/join', { playerId: larry.id, code: 'NOPE-123' });
+    check('bad join code rejected', badJoin.status === 404);
+
+    // 5. Quick-add three more players courtside
+    const crewId = join.json.crew.id;
+    const adds = [];
+    for (const [name, dupr] of [['Test Player One', 3.42], ['Test Player Two', 3.87], ['Test Player Three', 4.21]]) {
+      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: dupr });
+      check(`quick-add ${name}`, r.status === 201 && r.json.existing === false);
+      adds.push(r.json.player);
+    }
+    // duplicate prevention (case-insensitive)
+    const dupAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'test player one', officialDupr: 3.42 });
+    check('duplicate quick-add returns existing player', dupAdd.json.existing === true && dupAdd.json.player.id === adds[0].id);
+    const crewAfter = await req('GET', `/api/crews/${crewId}`);
+    check('roster has exactly 4 players', crewDetailCount(crewAfter) === 4);
+    function crewDetailCount(r) { return r.json.roster.length; }
+
+    // 6. Tie score rejected before submit
+    const tie = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 9, scoreOpp: 9,
+    });
+    check('tied score rejected with 400', tie.status === 400);
+
+    // 7. Log an 11–7 game: Larry + Test Two vs Test One + Test Three
+    const before = {};
+    for (const p of [larry, ...adds]) before[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+    const game = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 7,
+    });
+    check('game submission returns 201 and counts immediately', game.status === 201 && game.json.game.status === 'counted');
+    const gameId = game.json.game.id;
+    let allMoved = true; const afterGame = {};
+    for (const p of [larry, ...adds]) {
+      afterGame[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+      if (afterGame[p.id] === before[p.id]) allMoved = false;
+    }
+    check('all four ratings moved after the game', allMoved,
+      `Larry ${before[larry.id]}->${afterGame[larry.id]}, T1 ${before[adds[0].id]}->${afterGame[adds[0].id]}, T2 ${before[adds[1].id]}->${afterGame[adds[1].id]}, T3 ${before[adds[2].id]}->${afterGame[adds[2].id]}`);
+    check('winners went up, losers went down',
+      afterGame[larry.id] > before[larry.id] && afterGame[adds[0].id] < before[adds[0].id]);
+
+    // history rows exist
+    const hist = await req('GET', `/api/players/${larry.id}/history`);
+    const gameRows = hist.json.history.filter(r => r.type === 'game' && r.gameId === gameId);
+    check('rating history has a game row for the logged game', gameRows.length === 1);
+    check('history starts with the baseline row', hist.json.history[0].type === 'baseline');
+
+    // games list shows veto available within window
+    const gamesList = await req('GET', `/api/players/${larry.id}/games`);
+    const gv = gamesList.json.games.find(g => g.id === gameId);
+    check('game listed with canVeto=true inside 24h window', !!gv && gv.canVeto === true);
+
+    // 8. Veto by one of the four players (an opponent) reverses everything
+    const veto = await req('POST', `/api/games/${gameId}/veto`, { playerId: adds[0].id });
+    check('veto by an opponent succeeds', veto.status === 200 && veto.json.game.status === 'voided');
+    let allReversed = true;
+    for (const p of [larry, ...adds]) {
+      const now = (await req('GET', `/api/players/${p.id}`)).json.player;
+      if (Math.abs(now.ppbr - before[p.id]) > 0.0005 || now.gamesPlayed !== 0) allReversed = false;
+    }
+    check('veto reversed all four ratings to baseline and gamesPlayed to 0', allReversed);
+    const hist2 = await req('GET', `/api/players/${larry.id}/history`);
+    check('veto reversal is in the rating history', hist2.json.history.some(r => r.type === 'veto_reversal' && r.gameId === gameId));
+    const crewAct = await req('GET', `/api/crews/${crewId}`);
+    check('veto is logged in crew activity', crewAct.json.activity.some(a => a.type === 'veto'));
+    const veto2 = await req('POST', `/api/games/${gameId}/veto`, { playerId: larry.id });
+    check('second veto rejected (already voided)', veto2.status === 400);
+
+    // 9. Rebaseline works and is logged
+    const rb = await req('POST', `/api/players/${larry.id}/rebaseline`, { officialDupr: 4.10 });
+    check('rebaseline sets PPBR to the new official DUPR', rb.status === 200 && rb.json.player.ppbr === 4.1);
+
+    // 10. QR endpoint returns a PNG
+    const qr = await fetch(BASE + '/api/qr?text=' + encodeURIComponent(BASE + '/join/OCOTILLO-PPBR'));
+    check('QR endpoint returns image/png', qr.status === 200 && (qr.headers.get('content-type') || '').includes('image/png'));
+
+    // 11. Check-in works
+    const ci = await req('POST', '/api/checkins', { playerId: larry.id, crewId, venue: 'Life Time – Ocotillo' });
+    check('manual check-in succeeds', ci.status === 201);
+
+    // 12. DUPR 0.5 rule (Nov 2026 update): team averages 0.5+ apart, higher-rated
+    // team wins -> all four ratings stay exactly where they were.
+    const mk = (id, ppbr) => ({ id, ppbr, games_played: 20 });
+    const flat = computeDeltas(
+      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.3), b2: mk('b2', 3.3) }, 11, 9);
+    check('0.5 rule: 4.0/4.0 beating 3.3/3.3 11-9 moves nobody',
+      Object.values(flat).every(d => d === 0), JSON.stringify(flat));
+    const flatBlowout = computeDeltas(
+      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.3), b2: mk('b2', 3.3) }, 11, 0);
+    check('0.5 rule: same matchup 11-0 also moves nobody',
+      Object.values(flatBlowout).every(d => d === 0));
+    const upset = computeDeltas(
+      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.3), b2: mk('b2', 3.3) }, 9, 11);
+    check('0.5 rule: upset still counts — underdogs up, favorites down',
+      upset.b1 > 0 && upset.b2 > 0 && upset.a1 < 0 && upset.a2 < 0, JSON.stringify(upset));
+    const close = computeDeltas(
+      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.7), b2: mk('b2', 3.7) }, 11, 8);
+    check('within 0.5: usual performance-vs-expectation math still applies',
+      close.a1 !== 0 && close.b1 !== 0, JSON.stringify(close));
+  } finally {
+    server.kill('SIGTERM');
+    await sleep(300);
+    for (const suffix of ['', '-wal', '-shm', '-journal']) { try { fs.unlinkSync(DB + suffix); } catch {} }
+  }
+  console.log(failures === 0 ? '\nALL SMOKE TESTS PASSED' : `\n${failures} FAILURE(S)`);
+  process.exit(failures === 0 ? 0 : 1);
+})().catch(e => { console.error(e); process.exit(1); });

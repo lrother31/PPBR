@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>PPBR — Pickup Pickleball Rating</title>
+<meta name="description" content="PPBR (Pickup Pickleball Rating): the unofficial rating for pickup pickleball. If these games had counted, here's what your DUPR would have done.">
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏓</text></svg>">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🏓 <span>PPBR</span></div>
+  <div class="tagline">Pickup Pickleball Rating</div>
+</header>
+
+<main id="app">
+  <!-- ======================= ONBOARDING ======================= -->
+  <section id="view-onboard" class="view hidden">
+    <div id="join-banner" class="join-banner hidden">
+      <strong>You're invited!</strong>
+      <span id="join-banner-text">Create your player card below and you'll be added to the crew instantly — no approval needed.</span>
+    </div>
+
+    <div class="card">
+      <h1>Create your player card</h1>
+      <p class="muted">Your PPBR starts at your official DUPR and then moves with your pickup games.</p>
+      <div class="disclaimer">
+        <strong>PPBR is unofficial.</strong> Games logged in PPBR will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only used as your starting baseline.
+      </div>
+      <label>Your name
+        <input id="ob-name" type="text" autocomplete="name" placeholder="First and last name">
+      </label>
+      <label>Your official DUPR <span class="hint">(your starting PPBR)</span>
+        <input id="ob-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.85">
+      </label>
+      <label>DUPR ID <span class="hint">(optional — only helps tell namesakes apart)</span>
+        <input id="ob-duprid" type="text" placeholder="e.g. PW29DG">
+      </label>
+      <label>Phone <span class="hint">(optional)</span>
+        <input id="ob-phone" type="tel" autocomplete="tel" placeholder="Optional">
+      </label>
+      <div class="disclaimer small">
+        Linking or entering your DUPR here never sends anything to DUPR. PPBR games are pickup-only and unofficial — your official DUPR can only change through official DUPR events.
+      </div>
+      <button id="ob-create" class="btn primary big">Create my card</button>
+      <p id="ob-error" class="error hidden"></p>
+    </div>
+
+    <div class="card">
+      <h2>Join a crew with a code</h2>
+      <p class="muted">Already have a card on this phone? Enter a crew code to join instantly.</p>
+      <label>Crew join code
+        <input id="ob-code" type="text" placeholder="e.g. OCOTILLO-PPBR" autocapitalize="characters">
+      </label>
+      <button id="ob-join" class="btn">Join crew</button>
+      <p id="ob-join-msg" class="muted"></p>
+    </div>
+  </section>
+
+  <!-- ======================= HOME ======================= -->
+  <section id="view-home" class="view hidden">
+    <div class="card mycard">
+      <div class="mycard-top">
+        <button id="my-avatar" class="avatar-btn" title="Tap to add or change your photo"></button>
+        <div class="mycard-id">
+          <div id="my-name" class="my-name"></div>
+          <div id="my-meta" class="muted small"></div>
+        </div>
+      </div>
+      <div class="rating-row">
+        <div class="rating-box">
+          <div class="rating-label">My PPBR</div>
+          <div id="my-ppbr" class="rating-big"></div>
+        </div>
+        <div class="rating-box">
+          <div class="rating-label">Official DUPR</div>
+          <div id="my-dupr" class="rating-big dim"></div>
+        </div>
+      </div>
+      <div class="trend-row">
+        <div class="trend-box"><span class="trend-label">Last 7 days</span> <span id="trend7"></span></div>
+        <div class="trend-box"><span class="trend-label">Last 14 days</span> <span id="trend14"></span></div>
+      </div>
+      <p class="framing">If these games had counted, here's what your DUPR would have done. PPBR mirrors DUPR's method as closely as possible — it's an approximation, not DUPR itself.</p>
+      <div class="row gap">
+        <button id="btn-checkin" class="btn">📍 Check in at Life Time – Ocotillo</button>
+        <button id="btn-share-trend" class="btn">📤 Share my trend</button>
+      </div>
+      <p id="checkin-msg" class="muted small"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>My PPBR over time</h2>
+        <div class="toggle">
+          <button id="graph-day" class="toggle-btn active">Day by day</button>
+          <button id="graph-match" class="toggle-btn">Match by match</button>
+        </div>
+      </div>
+      <div id="graph-wrap"></div>
+      <div id="graph-detail" class="muted small">Tap a point on the graph for details.</div>
+      <div id="day-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>My games</h2>
+      <div id="my-games"></div>
+    </div>
+
+    <div class="card">
+      <h2>Baseline &amp; rebaseline</h2>
+      <p class="muted">Played a tournament and your official DUPR moved? Re-sync your PPBR to your current official DUPR any time. It's logged and your crew can see it.</p>
+      <div class="disclaimer small">
+        <strong>PPBR is unofficial.</strong> Rebaselining only changes your PPBR starting point — it never changes or affects your official DUPR.
+      </div>
+      <label>My current official DUPR
+        <input id="rb-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 4.02">
+      </label>
+      <button id="btn-rebaseline" class="btn">Rebaseline my PPBR</button>
+      <p id="rb-msg" class="muted small"></p>
+      <hr>
+      <button id="btn-startover" class="btn danger-ghost">Start over with a blank card</button>
+      <p class="muted small">Clears this phone's card link so you can experience sign-up like a new player. (Your card stays on the crew roster.)</p>
+    </div>
+  </section>
+
+  <!-- ======================= LOG ======================= -->
+  <section id="view-log" class="view hidden">
+    <div class="card">
+      <h1>Log a doubles game</h1>
+      <p class="muted">Three taps, one score, done. One submission counts immediately — no confirmation needed. Any of the four players can void the game within 24 hours of the score being entered.</p>
+      <label>Find a player
+        <input id="log-search" type="search" placeholder="Search by name…">
+      </label>
+
+      <div class="pick-section partner-section">
+        <h3>🟢 Your partner — pick 1</h3>
+        <div id="partner-slot" class="slot muted">No partner picked yet</div>
+        <div id="partner-tiles" class="tiles"></div>
+      </div>
+
+      <div class="pick-section opp-section">
+        <h3>🔴 Opponents — pick 2</h3>
+        <div id="opp-slot" class="slot muted">No opponents picked yet</div>
+        <div id="opp-tiles" class="tiles"></div>
+      </div>
+
+      <details class="quickadd">
+        <summary>➕ Someone new? Quick-add them right here</summary>
+        <div class="disclaimer small">
+          <strong>PPBR is unofficial.</strong> Their games here will <strong>NOT</strong> affect their official DUPR in any way — their DUPR is only a starting baseline.
+        </div>
+        <label>Their name <input id="qa-name" type="text" placeholder="First and last name"></label>
+        <label>Their official DUPR <input id="qa-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.50"></label>
+        <button id="qa-add" class="btn">Add &amp; put them in this game</button>
+        <p id="qa-msg" class="muted small"></p>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>Score</h2>
+      <div class="score-row">
+        <div class="score-box">
+          <div class="score-label">Us</div>
+          <div class="stepper">
+            <button class="step-btn" data-target="score-us" data-d="-1">−</button>
+            <span id="score-us" class="score-num">0</span>
+            <button class="step-btn" data-target="score-us" data-d="1">+</button>
+          </div>
+        </div>
+        <div class="score-box">
+          <div class="score-label">Them</div>
+          <div class="stepper">
+            <button class="step-btn" data-target="score-them" data-d="-1">−</button>
+            <span id="score-them" class="score-num">0</span>
+            <button class="step-btn" data-target="score-them" data-d="1">+</button>
+          </div>
+        </div>
+      </div>
+      <p id="log-error" class="error hidden"></p>
+      <button id="btn-submit-game" class="btn primary big">Submit game — it counts now</button>
+      <p id="log-done" class="success hidden"></p>
+    </div>
+  </section>
+
+  <!-- ======================= CREW ======================= -->
+  <section id="view-crew" class="view hidden">
+    <div class="card invite-card">
+      <h2>Invite your crew</h2>
+      <p class="muted">Scan the QR code or tap the link — it opens the join page for <strong id="invite-crew-name">this crew</strong>. Joining is instant, no approval needed.</p>
+      <img id="invite-qr" class="qr" alt="QR code for the crew join link">
+      <div class="join-code-big" id="invite-code"></div>
+      <div class="row gap">
+        <button id="btn-copy-code" class="btn">Copy join code</button>
+        <button id="btn-share-invite" class="btn primary">Share invite</button>
+      </div>
+      <p id="invite-msg" class="muted small"></p>
+      <div class="disclaimer small">
+        New players: PPBR is unofficial — games logged here will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only your starting baseline.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 id="roster-title">Crew roster</h2>
+      <div id="roster"></div>
+    </div>
+
+    <div class="card">
+      <h2>Add a regular</h2>
+      <div class="disclaimer small">
+        <strong>PPBR is unofficial.</strong> Games logged in PPBR will <strong>NOT</strong> affect their official DUPR in any way — their DUPR is only a starting baseline.
+      </div>
+      <label>Name <input id="ar-name" type="text" placeholder="First and last name"></label>
+      <label>Official DUPR <input id="ar-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.50"></label>
+      <button id="ar-add" class="btn">Add to crew</button>
+      <p id="ar-msg" class="muted small"></p>
+    </div>
+
+    <div class="card">
+      <h2>Crew activity</h2>
+      <div id="activity"></div>
+    </div>
+  </section>
+</main>
+
+<nav id="tabbar" class="tabbar hidden">
+  <button data-view="home" class="tab active">🏠<span>Home</span></button>
+  <button data-view="log" class="tab">➕<span>Log game</span></button>
+  <button data-view="crew" class="tab">👥<span>Crew</span></button>
+</nav>
+
+<!-- ======================= PHOTO EDITOR ======================= -->
+<div id="photo-modal" class="modal hidden">
+  <div class="modal-card">
+    <h2>Adjust your photo</h2>
+    <p class="muted small">Pinch or use the slider to zoom, drag to center your face. What you see in the circle is what your tile will show.</p>
+    <div id="pe-stage" class="pe-stage">
+      <img id="pe-img" alt="Your photo being adjusted" draggable="false">
+      <div class="pe-circle"></div>
+    </div>
+    <div class="pe-preview-row">
+      <div class="pe-preview"><img id="pe-preview-img" alt="Tile preview"><span>Tile preview</span></div>
+      <label class="pe-zoom">Zoom
+        <input id="pe-slider" type="range" min="1" max="4" step="0.01" value="1">
+      </label>
+    </div>
+    <div class="row gap">
+      <button id="pe-cancel" class="btn">Cancel</button>
+      <button id="pe-save" class="btn primary">Use this photo</button>
+    </div>
+    <button id="pe-remove" class="btn danger-ghost">Remove photo</button>
+  </div>
+</div>
+<input id="photo-file" type="file" accept="image/*" class="hidden">
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
