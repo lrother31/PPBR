@@ -165,6 +165,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('surge: top mover is one of the winners with a positive net',
       !!topMover && topMover.net > 0 && [larry.id, adds[1].id].includes(topMover.playerId));
     check('surge: top mover date is today (Phoenix)', !!topMover && topMover.date === surge1.json.surgeToday);
+    const histEntry = (surge1.json.awardHistory || []).find(d => d.date === surge1.json.surgeToday);
+    check('awards: history has today with the same P.I.M.P. winner',
+      !!histEntry && !!histEntry.pimp && histEntry.pimp.playerId === topMover.playerId);
 
     // 8. Veto by one of the four players (an opponent) reverses everything
     const veto = await req('POST', `/api/games/${gameId}/veto`, { playerId: adds[0].id });
@@ -221,6 +224,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     await req('POST', `/api/games/${gA.json.game.id}/veto`, { playerId: adds[0].id });
     const gh2 = await req('GET', `/api/crews/${crewId}`);
     check('gherkin: vetoing the losses clears the board', (gh2.json.dailyGherkins || []).length === 0);
+    const histAfterVeto = (gh2.json.awardHistory || []).find(d => d.date === gh2.json.surgeToday);
+    check('awards: vetoed day drops out of history when no awards remain',
+      !histAfterVeto || (!histAfterVeto.pimp && !histAfterVeto.limp && !(histAfterVeto.pickles || []).length));
 
     // 9. Rebaseline works and is logged
     const rb = await req('POST', `/api/players/${larry.id}/rebaseline`, { officialDupr: 4.10 });

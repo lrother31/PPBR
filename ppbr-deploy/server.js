@@ -218,6 +218,7 @@ app.get('/api/crews/:id', (req, res) => {
   const phxDay = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix' }).format(new Date(iso));
   const surgeToday = phxDay(new Date().toISOString());
   const cutoffDay = phxDay(new Date(Date.now() - 6 * 86400000).toISOString());
+  const cutoff30 = phxDay(new Date(Date.now() - 29 * 86400000).toISOString()); // award-history window
   const memberIds = new Set(roster.map(r => r.id));
   const hist = db.prepare(
     "SELECT player_id, game_id, type, ppbr_before, ppbr_after, created_at FROM rating_history WHERE type IN ('game', 'veto_reversal') ORDER BY created_at ASC, id ASC"
@@ -226,7 +227,7 @@ app.get('/api/crews/:id', (req, res) => {
   for (const h of hist) {
     if (!memberIds.has(h.player_id)) continue;
     const day = phxDay(h.created_at);
-    if (day < cutoffDay) continue;
+    if (day < cutoff30) continue;
     if (!byDay.has(day)) byDay.set(day, new Map());
     const m = byDay.get(day);
     if (!m.has(h.player_id)) m.set(h.player_id, { start: h.ppbr_before, end: h.ppbr_after, gameIds: new Set() });
@@ -236,13 +237,17 @@ app.get('/api/crews/:id', (req, res) => {
   }
   const nameById = new Map(roster.map(r => [r.id, r.name]));
   const dailyMovers = [];
+  const pimpByDay = new Map();
   for (const [day, m] of byDay) {
     let best = null;
     for (const [pid, rec] of m) {
       const net = round3(rec.end - rec.start);
       if (!best || net > best.net) best = { date: day, playerId: pid, name: nameById.get(pid) || 'Former player', net, games: rec.gameIds.size };
     }
-    if (best && best.net > 0) dailyMovers.push(best);
+    if (best && best.net > 0) {
+      pimpByDay.set(day, best);
+      if (day >= cutoffDay) dailyMovers.push(best);
+    }
   }
   dailyMovers.sort((a, b) => b.date.localeCompare(a.date));
 
@@ -258,7 +263,7 @@ app.get('/api/crews/:id', (req, res) => {
   const picklesByDay = new Map();
   for (const g of pickleRows) {
     const day = phxDay(g.created_at);
-    if (day < cutoffDay) continue;
+    if (day < cutoff30) continue;
     const aWon = g.score_a > g.score_b;
     const winIds = aWon ? [g.a1, g.a2] : [g.b1, g.b2];
     const loseIds = aWon ? [g.b1, g.b2] : [g.a1, g.a2];
@@ -273,6 +278,7 @@ app.get('/api/crews/:id', (req, res) => {
     picklesByDay.get(day).push(entry);
   }
   const dailyPickles = [...picklesByDay.entries()]
+    .filter(([date]) => date >= cutoffDay)
     .map(([date, games]) => ({ date, games }))
     .sort((a, b) => b.date.localeCompare(a.date));
 
@@ -286,13 +292,14 @@ app.get('/api/crews/:id', (req, res) => {
   for (const g of dayGames) {
     if (g.score_a === g.score_b) continue;
     const day = phxDay(g.created_at);
-    if (day < cutoffDay) continue;
+    if (day < cutoff30) continue;
     if (!lossByDay.has(day)) lossByDay.set(day, new Map());
     const m = lossByDay.get(day);
     const losers = g.score_a < g.score_b ? [g.a1, g.a2] : [g.b1, g.b2];
     for (const pid of losers) if (memberIds.has(pid)) m.set(pid, (m.get(pid) || 0) + 1);
   }
   const dailyGherkins = [];
+  const limpByDay = new Map();
   for (const [day, m] of lossByDay) {
     let best = null;
     for (const [pid, losses] of m) {
@@ -301,11 +308,24 @@ app.get('/api/crews/:id', (req, res) => {
       const cand = { date: day, playerId: pid, name: nameById.get(pid) || 'Former player', losses, net };
       if (!best || cand.losses > best.losses || (cand.losses === best.losses && cand.net < best.net)) best = cand;
     }
-    if (best) dailyGherkins.push(best);
+    if (best) {
+      limpByDay.set(day, best);
+      if (day >= cutoffDay) dailyGherkins.push(best);
+    }
   }
   dailyGherkins.sort((a, b) => b.date.localeCompare(a.date));
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins });
+  /* 🏆 Award history — all three daily awards merged per Phoenix day,
+     last 30 days, newest first. A day appears if it had any award. */
+  const allDays = new Set([...pimpByDay.keys(), ...limpByDay.keys(), ...picklesByDay.keys()]);
+  const awardHistory = [...allDays].sort((a, b) => b.localeCompare(a)).map(date => ({
+    date,
+    pimp: pimpByDay.get(date) || null,
+    limp: limpByDay.get(date) || null,
+    pickles: picklesByDay.get(date) || [],
+  }));
+
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, awardHistory });
 });
 
 // Courtside quick-add: create a brand-new player AND put them in this crew.
