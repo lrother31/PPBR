@@ -19,12 +19,25 @@
   <section id="view-onboard" class="view hidden">
     <div id="join-banner" class="join-banner hidden">
       <strong>You're invited!</strong>
-      <span id="join-banner-text">Create your player card below and you'll be added to the crew instantly — no approval needed.</span>
+      <span id="join-banner-text">New here? Create your player card below and you'll be added to the crew instantly — no approval needed. Already have a card? Open it under Welcome back.</span>
+    </div>
+
+    <div class="card welcome">
+      <h1>Welcome back</h1>
+      <p>Already have a player card? Enter your <strong>phone number</strong> or <strong>DUPR ID</strong> to open your card — it works on any phone or browser.</p>
+      <label>Phone number
+        <input id="ob-reclaim-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234">
+      </label>
+      <label>DUPR ID
+        <input id="ob-reclaim-id" type="text" placeholder="e.g. PW29DG" autocapitalize="characters">
+      </label>
+      <button id="ob-reclaim" class="btn primary big">Get my card back</button>
+      <p id="ob-reclaim-msg" class="muted"></p>
     </div>
 
     <div class="card">
-      <h1>Create your player card</h1>
-      <p class="muted">Your PPBR starts at your official DUPR and then moves with your pickup games.</p>
+      <h2>Haven't created a player card yet?</h2>
+      <p class="muted">Create one here — it takes about 30 seconds. Your PPBR starts at your official DUPR and then moves with your pickup games.</p>
       <div class="disclaimer">
         <strong>PPBR is unofficial.</strong> Games logged in PPBR will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only used as your starting baseline.
       </div>
@@ -45,19 +58,6 @@
       </div>
       <button id="ob-create" class="btn primary big">Create my card</button>
       <p id="ob-error" class="error hidden"></p>
-    </div>
-
-    <div class="card">
-      <h2>Already have a card?</h2>
-      <p class="muted">New phone or different browser? Enter the DUPR ID or phone number from your card and it's yours again — here, and anywhere.</p>
-      <label>DUPR ID
-        <input id="ob-reclaim-id" type="text" placeholder="e.g. PW29DG" autocapitalize="characters">
-      </label>
-      <label>Phone number on your card
-        <input id="ob-reclaim-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234">
-      </label>
-      <button id="ob-reclaim" class="btn">Get my card back</button>
-      <p id="ob-reclaim-msg" class="muted"></p>
     </div>
 
     <div class="card">

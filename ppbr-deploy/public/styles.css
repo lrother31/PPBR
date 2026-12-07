@@ -35,6 +35,8 @@ main { max-width: 560px; margin: 0 auto; padding: 10px 12px; }
 .card h1 { margin: 0 0 6px; font-size: 24px; }
 .card h2 { margin: 0 0 10px; font-size: 19px; }
 .card h3 { margin: 0 0 8px; font-size: 16px; }
+.card.welcome { border: 3px solid var(--green); background: #f2fbf5; }
+.card.welcome h1 { color: var(--green-dark); }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
