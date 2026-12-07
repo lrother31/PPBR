@@ -665,6 +665,16 @@ function wireEvents() {
     location.href = '/';
   });
 
+  $('btn-remove-me').addEventListener('click', async () => {
+    if (!confirm('Remove you from PPBR permanently? Your card, photo, phone number, and rating history will be deleted. Games you played will be removed and the other players\' ratings restored. This can\'t be undone.')) return;
+    try {
+      await api(`/api/players/${me.id}`, { method: 'DELETE' });
+      store.meId = null;
+      alert('Your card and data have been removed from PPBR.');
+      location.href = '/';
+    } catch (e) { toast(e.message); }
+  });
+
   $('btn-copy-code').addEventListener('click', async () => {
     const crew = currentCrew(); if (!crew) return;
     try { await navigator.clipboard.writeText(crew.joinCode); $('invite-msg').textContent = 'Join code copied.'; }

@@ -6,11 +6,11 @@
 <title>PPBR — Pickup Pickleball Rating</title>
 <meta name="description" content="PPBR (Pickup Pickleball Rating): the unofficial rating for pickup pickleball. If these games had counted, here's what your DUPR would have done.">
 <link rel="stylesheet" href="/styles.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏓</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='71' cy='23' r='14' fill='%23ffd23f'/><circle cx='66' cy='18' r='2.2' fill='%23c79a00'/><circle cx='75' cy='19' r='2.2' fill='%23c79a00'/><circle cx='70' cy='26' r='2.2' fill='%23c79a00'/><circle cx='77' cy='28' r='2.2' fill='%23c79a00'/><circle cx='63' cy='27' r='2.2' fill='%23c79a00'/><g transform='rotate(-18 40 58)'><rect x='18' y='22' width='44' height='54' rx='20' fill='%231d9e57'/><rect x='18' y='22' width='44' height='54' rx='20' fill='none' stroke='%230f5132' stroke-width='3'/><rect x='33' y='74' width='14' height='18' rx='4' fill='%235b3a1e'/></g></svg>">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">🏓 <span>PPBR</span></div>
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 100 100" style="vertical-align:-9px" aria-hidden="true"><circle cx="71" cy="23" r="14" fill="#ffd23f"/><circle cx="66" cy="18" r="2.2" fill="#c79a00"/><circle cx="75" cy="19" r="2.2" fill="#c79a00"/><circle cx="70" cy="26" r="2.2" fill="#c79a00"/><circle cx="77" cy="28" r="2.2" fill="#c79a00"/><circle cx="63" cy="27" r="2.2" fill="#c79a00"/><g transform="rotate(-18 40 58)"><rect x="18" y="22" width="44" height="54" rx="20" fill="#1d9e57"/><rect x="18" y="22" width="44" height="54" rx="20" fill="none" stroke="#0f5132" stroke-width="3"/><rect x="33" y="74" width="14" height="18" rx="4" fill="#5b3a1e"/></g></svg> <span>PPBR</span></div>
   <div class="tagline">Pickup Pickleball Rating</div>
 </header>
 
@@ -33,6 +33,7 @@
       </label>
       <button id="ob-reclaim" class="btn primary big">Get my card back</button>
       <p id="ob-reclaim-msg" class="muted"></p>
+      <p class="muted small">Your number is only used to find your card — it's never shown to other players or shared.</p>
     </div>
 
     <div class="card">
@@ -55,6 +56,9 @@
       </label>
       <div class="disclaimer small">
         Linking or entering your DUPR here never sends anything to DUPR. PPBR games are pickup-only and unofficial — your official DUPR can only change through official DUPR events.
+      </div>
+      <div class="disclaimer small">
+        <strong>Your privacy:</strong> We only ask for your name, DUPR rating, DUPR ID (optional), phone number, and an optional photo. Your phone number is used for one thing only — getting your card back when you open PPBR on a new phone or browser. It's never shown to other players, never sold or shared, and never used for marketing. Your name, photo, and ratings are visible to your crew. PPBR is run by Larry for the Ocotillo Crew and hosted on Render, a U.S. hosting company, where the data is stored. You can remove your card and data yourself anytime with the "Remove me from PPBR" button on your card.
       </div>
       <button id="ob-create" class="btn primary big">Create my card</button>
       <p id="ob-error" class="error hidden"></p>
@@ -135,6 +139,9 @@
       <hr>
       <button id="btn-startover" class="btn danger-ghost">Start over with a blank card</button>
       <p class="muted small">Clears this phone's card link so you can experience sign-up like a new player. (Your card stays on the crew roster.)</p>
+      <hr>
+      <button id="btn-remove-me" class="btn danger-ghost">Remove me from PPBR</button>
+      <p class="muted small">Permanently deletes your player card, photo, phone number, and rating history. Games you played are removed too, and the other players' ratings are restored. This can't be undone.</p>
     </div>
   </section>
 
