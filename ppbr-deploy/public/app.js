@@ -15,6 +15,7 @@ let myHistory = [];
 let graphMode = 'day';    // 'day' is the DEFAULT view
 let picks = { partner: null, opps: [] };
 let pendingJoinCode = null;
+let dupPlayer = null;     // existing card offered by the duplicate-phone popup
 
 /* ---- Add to Home Screen (install) ---- */
 let deferredInstall = null;
@@ -36,7 +37,7 @@ async function api(path, opts = {}) {
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+  if (!res.ok) { const e = new Error(data.error || 'Something went wrong. Try again.'); e.data = data; e.status = res.status; throw e; }
   return data;
 }
 
@@ -805,10 +806,31 @@ function wireEvents() {
       toast('Card created — welcome to PPBR!');
       await showApp();
     } catch (e) {
-      err.textContent = e.message;
-      err.classList.remove('hidden');
+      if (e.data && e.data.code === 'DUPLICATE_PHONE' && e.data.existingPlayer) {
+        dupPlayer = e.data.existingPlayer;
+        $('dup-text').textContent =
+          `The number you entered is already on ${dupPlayer.name}'s card (PPBR ${fmt(dupPlayer.ppbr)}). No second card was created — load the one you have instead.`;
+        $('dup-modal').classList.remove('hidden');
+      } else {
+        err.textContent = e.message;
+        err.classList.remove('hidden');
+      }
     }
   });
+
+  $('dup-load').addEventListener('click', async () => {
+    if (!dupPlayer) return;
+    me = dupPlayer;
+    store.meId = String(me.id);
+    $('dup-modal').classList.add('hidden');
+    const code = pendingJoinCode || $('ob-code').value.trim();
+    if (code) await joinCrew(code, true);
+    pendingJoinCode = null;
+    dupPlayer = null;
+    toast(`Welcome back, ${me.name.split(' ')[0]} — your card is on this browser now.`);
+    await showApp();
+  });
+  $('dup-back').addEventListener('click', () => { $('dup-modal').classList.add('hidden'); dupPlayer = null; });
 
   $('ob-reclaim').addEventListener('click', async () => {
     const msg = $('ob-reclaim-msg');
