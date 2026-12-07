@@ -6,6 +6,13 @@
 <title>PPBR — Pickup Pickleball Rating</title>
 <meta name="description" content="PPBR (Pickup Pickleball Rating): the unofficial rating for pickup pickleball. If these games had counted, here's what your DUPR would have done.">
 <link rel="stylesheet" href="/styles.css">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0f1a14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PPBR">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='71' cy='23' r='14' fill='%23ffd23f'/><circle cx='66' cy='18' r='2.2' fill='%23c79a00'/><circle cx='75' cy='19' r='2.2' fill='%23c79a00'/><circle cx='70' cy='26' r='2.2' fill='%23c79a00'/><circle cx='77' cy='28' r='2.2' fill='%23c79a00'/><circle cx='63' cy='27' r='2.2' fill='%23c79a00'/><g transform='rotate(-18 40 58)'><rect x='18' y='22' width='44' height='54' rx='20' fill='%231d9e57'/><rect x='18' y='22' width='44' height='54' rx='20' fill='none' stroke='%230f5132' stroke-width='3'/><rect x='33' y='74' width='14' height='18' rx='4' fill='%235b3a1e'/></g></svg>">
 </head>
 <body>
@@ -103,8 +110,10 @@
       <div class="row gap">
         <button id="btn-checkin" class="btn">📍 Check in at Life Time – Ocotillo</button>
         <button id="btn-share-trend" class="btn">📤 Share my trend</button>
+        <button id="btn-install" class="btn">📲 Quick link to your phone's home screen</button>
       </div>
       <p id="checkin-msg" class="muted small"></p>
+      <p id="install-help" class="muted small hidden"></p>
     </div>
 
     <div class="card">

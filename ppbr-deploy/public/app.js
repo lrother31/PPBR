@@ -16,6 +16,17 @@ let graphMode = 'day';    // 'day' is the DEFAULT view
 let picks = { partner: null, opps: [] };
 let pendingJoinCode = null;
 
+/* ---- Add to Home Screen (install) ---- */
+let deferredInstall = null;
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; updateInstallBtn(); });
+window.addEventListener('appinstalled', () => { deferredInstall = null; updateInstallBtn(); });
+if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }
+function updateInstallBtn() {
+  const b = $('btn-install');
+  if (b) b.classList.toggle('hidden', isStandalone());
+}
+
 const DISCLAIMER_SHORT = 'PPBR is unofficial — games logged here never affect your official DUPR.';
 
 async function api(path, opts = {}) {
@@ -629,6 +640,23 @@ function wireEvents() {
   $('btn-submit-game').addEventListener('click', submitGame);
   $('qa-add').addEventListener('click', () => quickAdd());
   $('ar-add').addEventListener('click', addRegular);
+
+  updateInstallBtn();
+  $('btn-install').addEventListener('click', async () => {
+    const help = $('install-help');
+    if (deferredInstall) {
+      deferredInstall.prompt();
+      const choice = await deferredInstall.userChoice.catch(() => ({ outcome: 'dismissed' }));
+      deferredInstall = null;
+      if (choice.outcome === 'accepted') { toast('PPBR is on your home screen.'); updateInstallBtn(); }
+      return;
+    }
+    const isiOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    help.textContent = isiOS
+      ? 'On iPhone: tap the Share button (the square with an arrow pointing up) at the bottom of Safari, scroll down, and tap "Add to Home Screen." PPBR gets its own icon, just like an app.'
+      : 'Open your browser\'s menu and tap "Add to Home screen" (or "Install app"). PPBR gets its own icon, just like an app.';
+    help.classList.remove('hidden');
+  });
 
   $('btn-checkin').addEventListener('click', async () => {
     if (!currentCrew()) { toast('Join a crew first.'); return; }
