@@ -638,8 +638,8 @@ async function submitGame() {
     done.textContent = `Game counted! ${sm}–${so}. New PPBRs: ${moves}. Anyone in the game can veto it within 24 hours.`;
     done.classList.remove('hidden');
     picks = { partner: null, opps: [] };
-    $('score-us').textContent = '0';
-    $('score-them').textContent = '0';
+    $('score-us').textContent = '11';
+    $('score-them').textContent = '11';
     await refreshAll();
   } catch (e) {
     err.textContent = e.message;
