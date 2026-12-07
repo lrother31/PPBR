@@ -56,6 +56,15 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const homePage = await fetch(BASE + '/');
     const homeHtml = await homePage.text();
     check('GET / serves the app page', homePage.status === 200);
+    check('page links the install manifest and has the home-screen button',
+      homeHtml.includes('/manifest.json') && homeHtml.includes('btn-install') && homeHtml.includes('apple-touch-icon'));
+    const manifestRes = await fetch(BASE + '/manifest.json');
+    const manifest = await manifestRes.json().catch(() => null);
+    check('manifest.json serves and names PPBR', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPBR');
+    const swRes = await fetch(BASE + '/sw.js');
+    check('service worker serves', swRes.status === 200);
+    const iconRes = await fetch(BASE + '/icon-192.png');
+    check('install icon serves as PNG', iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/png'));
     check('onboarding leads with Welcome back, create card below it',
       homeHtml.indexOf('Welcome back') > -1 &&
       homeHtml.indexOf('Welcome back') < homeHtml.indexOf("Haven't created a player card yet?"));
@@ -140,6 +149,15 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const gv = gamesList.json.games.find(g => g.id === gameId);
     check('game listed with canVeto=true inside 24h window', !!gv && gv.canVeto === true);
 
+    // 7b. ⚡ The Surge: today's biggest climb belongs to a winner of the game
+    const surge1 = await req('GET', `/api/crews/${crewId}`);
+    check('surge: a mover of the day exists after a game',
+      Array.isArray(surge1.json.dailyMovers) && surge1.json.dailyMovers.length >= 1);
+    const topMover = surge1.json.dailyMovers[0];
+    check('surge: top mover is one of the winners with a positive net',
+      !!topMover && topMover.net > 0 && [larry.id, adds[1].id].includes(topMover.playerId));
+    check('surge: top mover date is today (Phoenix)', !!topMover && topMover.date === surge1.json.surgeToday);
+
     // 8. Veto by one of the four players (an opponent) reverses everything
     const veto = await req('POST', `/api/games/${gameId}/veto`, { playerId: adds[0].id });
     check('veto by an opponent succeeds', veto.status === 200 && veto.json.game.status === 'voided');
@@ -155,6 +173,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('veto is logged in crew activity', crewAct.json.activity.some(a => a.type === 'veto'));
     const veto2 = await req('POST', `/api/games/${gameId}/veto`, { playerId: larry.id });
     check('second veto rejected (already voided)', veto2.status === 400);
+
+    // 8b. After the veto, the day's Surge is wiped out (net back to zero)
+    const surge2 = await req('GET', `/api/crews/${crewId}`);
+    check('surge: vetoed day has no mover', (surge2.json.dailyMovers || []).length === 0);
 
     // 9. Rebaseline works and is logged
     const rb = await req('POST', `/api/players/${larry.id}/rebaseline`, { officialDupr: 4.10 });

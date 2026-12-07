@@ -211,7 +211,42 @@ app.get('/api/crews/:id', (req, res) => {
   const activity = db.prepare(
     'SELECT type, detail, created_at AS createdAt FROM activity WHERE crew_id = ? ORDER BY id DESC LIMIT 30'
   ).all(crew.id);
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity });
+
+  /* ⚡ The Surge — biggest single-day PPBR climb among crew members, games
+     only (baseline/rebaseline rows don't count; veto reversals net against
+     the day they're recorded). Days are America/Phoenix days. Last 7 days. */
+  const phxDay = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix' }).format(new Date(iso));
+  const surgeToday = phxDay(new Date().toISOString());
+  const cutoffDay = phxDay(new Date(Date.now() - 6 * 86400000).toISOString());
+  const memberIds = new Set(roster.map(r => r.id));
+  const hist = db.prepare(
+    "SELECT player_id, game_id, type, ppbr_before, ppbr_after, created_at FROM rating_history WHERE type IN ('game', 'veto_reversal') ORDER BY created_at ASC, id ASC"
+  ).all();
+  const byDay = new Map();
+  for (const h of hist) {
+    if (!memberIds.has(h.player_id)) continue;
+    const day = phxDay(h.created_at);
+    if (day < cutoffDay) continue;
+    if (!byDay.has(day)) byDay.set(day, new Map());
+    const m = byDay.get(day);
+    if (!m.has(h.player_id)) m.set(h.player_id, { start: h.ppbr_before, end: h.ppbr_after, gameIds: new Set() });
+    const rec = m.get(h.player_id);
+    rec.end = h.ppbr_after;
+    if (h.type === 'game' && h.game_id) rec.gameIds.add(h.game_id);
+  }
+  const nameById = new Map(roster.map(r => [r.id, r.name]));
+  const dailyMovers = [];
+  for (const [day, m] of byDay) {
+    let best = null;
+    for (const [pid, rec] of m) {
+      const net = round3(rec.end - rec.start);
+      if (!best || net > best.net) best = { date: day, playerId: pid, name: nameById.get(pid) || 'Former player', net, games: rec.gameIds.size };
+    }
+    if (best && best.net > 0) dailyMovers.push(best);
+  }
+  dailyMovers.sort((a, b) => b.date.localeCompare(a.date));
+
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday });
 });
 
 // Courtside quick-add: create a brand-new player AND put them in this crew.
