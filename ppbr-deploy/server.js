@@ -289,14 +289,20 @@ app.get('/api/crews/:id', (req, res) => {
     "SELECT a1, a2, b1, b2, score_a, score_b, created_at FROM games WHERE crew_id = ? AND status = 'counted' ORDER BY created_at ASC"
   ).all(crew.id);
   const lossByDay = new Map();
+  const winByDay = new Map();
+  const closeByDay = new Map();
   for (const g of dayGames) {
     if (g.score_a === g.score_b) continue;
     const day = phxDay(g.created_at);
     if (day < cutoff30) continue;
-    if (!lossByDay.has(day)) lossByDay.set(day, new Map());
-    const m = lossByDay.get(day);
+    if (!lossByDay.has(day)) { lossByDay.set(day, new Map()); winByDay.set(day, new Map()); closeByDay.set(day, new Map()); }
+    const m = lossByDay.get(day), w = winByDay.get(day), c = closeByDay.get(day);
     const losers = g.score_a < g.score_b ? [g.a1, g.a2] : [g.b1, g.b2];
+    const winners = g.score_a < g.score_b ? [g.b1, g.b2] : [g.a1, g.a2];
+    const margin = Math.abs(g.score_a - g.score_b);
     for (const pid of losers) if (memberIds.has(pid)) m.set(pid, (m.get(pid) || 0) + 1);
+    for (const pid of winners) if (memberIds.has(pid)) w.set(pid, (w.get(pid) || 0) + 1);
+    if (margin <= 2) for (const pid of losers) if (memberIds.has(pid)) c.set(pid, (c.get(pid) || 0) + 1);
   }
   const dailyGherkins = [];
   const limpByDay = new Map();
@@ -315,17 +321,57 @@ app.get('/api/crews/:id', (req, res) => {
   }
   dailyGherkins.sort((a, b) => b.date.localeCompare(a.date));
 
-  /* 🏆 Award history — all three daily awards merged per Phoenix day,
+  /* 🏆 The Biggest Winner — most wins in counted games that day; ties broken
+     by the biggest PPBR climb that day. */
+  const dailyWinners = [];
+  const winnerByDay = new Map();
+  for (const [day, w] of winByDay) {
+    let best = null;
+    for (const [pid, wins] of w) {
+      const rec = byDay.has(day) ? byDay.get(day).get(pid) : null;
+      const net = rec ? round3(rec.end - rec.start) : 0;
+      const cand = { date: day, playerId: pid, name: nameById.get(pid) || 'Former player', wins, net };
+      if (!best || cand.wins > best.wins || (cand.wins === best.wins && cand.net > best.net)) best = cand;
+    }
+    if (best) {
+      winnerByDay.set(day, best);
+      if (day >= cutoffDay) dailyWinners.push(best);
+    }
+  }
+  dailyWinners.sort((a, b) => b.date.localeCompare(a.date));
+
+  /* 🎬 Almost Famous — most losses by two points or less that day (the
+     heartbreak award); ties broken by the biggest PPBR drop that day. */
+  const dailyAlmost = [];
+  const almostByDay = new Map();
+  for (const [day, c] of closeByDay) {
+    let best = null;
+    for (const [pid, closeLosses] of c) {
+      const rec = byDay.has(day) ? byDay.get(day).get(pid) : null;
+      const net = rec ? round3(rec.end - rec.start) : 0;
+      const cand = { date: day, playerId: pid, name: nameById.get(pid) || 'Former player', closeLosses, net };
+      if (!best || cand.closeLosses > best.closeLosses || (cand.closeLosses === best.closeLosses && cand.net < best.net)) best = cand;
+    }
+    if (best) {
+      almostByDay.set(day, best);
+      if (day >= cutoffDay) dailyAlmost.push(best);
+    }
+  }
+  dailyAlmost.sort((a, b) => b.date.localeCompare(a.date));
+
+  /* 🏆 Award history — all five daily awards merged per Phoenix day,
      last 30 days, newest first. A day appears if it had any award. */
-  const allDays = new Set([...pimpByDay.keys(), ...limpByDay.keys(), ...picklesByDay.keys()]);
+  const allDays = new Set([...pimpByDay.keys(), ...limpByDay.keys(), ...picklesByDay.keys(), ...winnerByDay.keys(), ...almostByDay.keys()]);
   const awardHistory = [...allDays].sort((a, b) => b.localeCompare(a)).map(date => ({
     date,
     pimp: pimpByDay.get(date) || null,
     limp: limpByDay.get(date) || null,
     pickles: picklesByDay.get(date) || [],
+    winner: winnerByDay.get(date) || null,
+    almost: almostByDay.get(date) || null,
   }));
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, awardHistory });
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory });
 });
 
 // Courtside quick-add: create a brand-new player AND put them in this crew.

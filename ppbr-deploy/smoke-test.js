@@ -228,6 +228,28 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('awards: vetoed day drops out of history when no awards remain',
       !histAfterVeto || (!histAfterVeto.pimp && !histAfterVeto.limp && !(histAfterVeto.pickles || []).length));
 
+    // 8e. 🏆 Biggest Winner (most wins, climb breaks ties) + 🎬 Almost Famous
+    // (most losses by ≤2, biggest drop breaks ties)
+    const cA = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 10,
+    });
+    const cB = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 9,
+    });
+    check('winner/almost games logged', cA.status === 201 && cB.status === 201);
+    const wa = await req('GET', `/api/crews/${crewId}`);
+    const todayWinner = (wa.json.dailyWinners || []).find(d => d.date === wa.json.surgeToday);
+    check('winner: a Biggest Winner exists with 2 wins',
+      !!todayWinner && todayWinner.wins === 2 && [larry.id, adds[1].id].includes(todayWinner.playerId));
+    const todayAlmost = (wa.json.dailyAlmost || []).find(d => d.date === wa.json.surgeToday);
+    check('almost: an Almost Famous exists with 2 close losses',
+      !!todayAlmost && todayAlmost.closeLosses === 2 && [adds[0].id, adds[2].id].includes(todayAlmost.playerId));
+    const histToday = (wa.json.awardHistory || []).find(d => d.date === wa.json.surgeToday);
+    check('awards: history carries winner and almost for today',
+      !!histToday && !!histToday.winner && !!histToday.almost);
+
     // 9. Rebaseline works and is logged
     const rb = await req('POST', `/api/players/${larry.id}/rebaseline`, { officialDupr: 4.10 });
     check('rebaseline sets PPBR to the new official DUPR', rb.status === 200 && rb.json.player.ppbr === 4.1);
