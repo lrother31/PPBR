@@ -156,9 +156,6 @@ button, .tile { touch-action: manipulation; }
   font-size: 28px; font-weight: 800; cursor: pointer; line-height: 1;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
 }
-/* Kill double-tap zoom on rapid taps (score steppers, tiles, buttons) so the
-   screen stays flat while entering scores. Pinch zoom still works. */
-button, .tile { touch-action: manipulation; }
 .score-num { font-size: 40px; font-weight: 800; min-width: 56px; }
 
 /* Crew */
