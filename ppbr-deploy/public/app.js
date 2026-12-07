@@ -594,6 +594,21 @@ function wireEvents() {
     }
   });
 
+  $('ob-reclaim').addEventListener('click', async () => {
+    const msg = $('ob-reclaim-msg');
+    msg.textContent = '';
+    try {
+      const data = await api('/api/players/reclaim', {
+        method: 'POST',
+        body: { duprId: $('ob-reclaim-id').value, phone: $('ob-reclaim-phone').value },
+      });
+      me = data.player;
+      store.meId = String(me.id);
+      toast(`Welcome back, ${me.name.split(' ')[0]} — your card is on this browser now.`);
+      await showApp();
+    } catch (e) { msg.textContent = e.message; }
+  });
+
   $('ob-join').addEventListener('click', async () => {
     const msg = $('ob-join-msg');
     if (!me) { msg.textContent = 'Create your player card first (above) — then the code joins you instantly.'; return; }
