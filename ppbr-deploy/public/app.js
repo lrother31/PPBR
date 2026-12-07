@@ -352,6 +352,34 @@ function renderLog() {
 
 function joinUrl(code) { return `${location.origin}/join/${code}`; }
 
+function rosterPlayer(id) { return ((crewDetail && crewDetail.roster) || []).find(p => p.id === id) || null; }
+function whoHtml(id, name) {
+  const p = rosterPlayer(id);
+  const av = p ? avatarHtml(p) : avatarHtml({ name, photo: null, firstName: (name || '?').split(' ')[0] });
+  return `<span class="who">${av}<span class="who-name">${name}</span></span>`;
+}
+
+function renderPickles() {
+  const main = $('pickle-main'), recent = $('pickle-recent');
+  if (!main || !recent) return;
+  const days = (crewDetail && crewDetail.dailyPickles) || [];
+  const today = crewDetail && crewDetail.surgeToday;
+  if (!days.length) {
+    main.innerHTML = '<p class="muted">No pickles yet — the first 11–0 shutout lands here, winners and all.</p>';
+    recent.innerHTML = '';
+    return;
+  }
+  const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const team = (arr) => arr.map(w => whoHtml(w.id, w.name)).join(' & ');
+  const line = (g) => `<div class="pickle-line">${team(g.winners)} <span class="muted">pickled</span> ${team(g.losers)} <strong>— ${g.score}</strong></div>`;
+  const top = days[0];
+  const isToday = top.date === today;
+  main.innerHTML = top.games.map(line).join('') +
+    `<p class="muted small">${isToday ? 'Today' : dayLabel(top.date)}${isToday ? '' : ' • no pickles yet today'}</p>`;
+  recent.innerHTML = days.slice(1).map(d => `
+    <div class="pickle-day"><div class="muted small">${dayLabel(d.date)}</div>${d.games.map(line).join('')}</div>`).join('');
+}
+
 function renderSurge() {
   const main = $('surge-main'), recent = $('surge-recent');
   if (!main || !recent) return;
@@ -366,10 +394,10 @@ function renderSurge() {
   const top = movers[0];
   const isToday = top.date === today;
   main.innerHTML = `
-    <div class="surge-winner"><span class="surge-name">${top.name}</span><span class="surge-net">+${fmt(top.net)}</span></div>
+    <div class="surge-winner"><span class="surge-name">${whoHtml(top.playerId, top.name)}</span><span class="surge-net">+${fmt(top.net)}</span></div>
     <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${top.games} game${top.games === 1 ? '' : 's'} played${isToday ? '' : ' • today\'s P.I.M.P. crown is still up for grabs'}</p>`;
   recent.innerHTML = movers.slice(1).map(m => `
-    <div class="surge-row"><span>${dayLabel(m.date)}</span><span class="surge-row-name">${m.name}</span><span class="surge-net-sm">+${fmt(m.net)}</span></div>`).join('');
+    <div class="surge-row"><span>${dayLabel(m.date)}</span><span class="surge-row-name">${whoHtml(m.playerId, m.name)}</span><span class="surge-net-sm">+${fmt(m.net)}</span></div>`).join('');
 }
 
 function renderCrew() {
@@ -379,9 +407,11 @@ function renderCrew() {
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet. Enter the crew join code <strong>OCOTILLO-PPBR</strong> on the sign-up screen, or ask Larry for the invite link.</p>';
     $('activity').innerHTML = '';
     renderSurge();
+    renderPickles();
     return;
   }
   renderSurge();
+  renderPickles();
   $('invite-crew-name').textContent = crew.name;
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
