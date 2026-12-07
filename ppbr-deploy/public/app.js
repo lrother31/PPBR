@@ -421,6 +421,48 @@ function renderSurge() {
     <div class="surge-row"><span>${dayLabel(m.date)}</span><span class="surge-row-name">${whoHtml(m.playerId, m.name)}</span><span class="surge-net-sm">+${fmt(m.net)}</span></div>`).join('');
 }
 
+function renderWinners() {
+  const main = $('winner-main'), recent = $('winner-recent');
+  if (!main || !recent) return;
+  const days = (crewDetail && crewDetail.dailyWinners) || [];
+  const today = crewDetail && crewDetail.surgeToday;
+  if (!days.length) {
+    main.innerHTML = '<p class="muted">No winner yet — no games played. The first day of games crowns the first Biggest Winner.</p>';
+    recent.innerHTML = '';
+    return;
+  }
+  const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPBR on the day`;
+  const top = days[0];
+  const isToday = top.date === today;
+  main.innerHTML = `
+    <div class="surge-winner"><span class="surge-name">${whoHtml(top.playerId, top.name)}</span><span class="winner-count">${top.wins} win${top.wins === 1 ? '' : 's'}</span></div>
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)}${isToday ? '' : ' • today\'s Biggest Winner is still to be decided'}</p>`;
+  recent.innerHTML = days.slice(1).map(d => `
+    <div class="surge-row"><span>${dayLabel(d.date)}</span><span class="surge-row-name">${whoHtml(d.playerId, d.name)}</span><span class="winner-count" style="font-size:15px">${d.wins} win${d.wins === 1 ? '' : 's'}</span></div>`).join('');
+}
+
+function renderAlmost() {
+  const main = $('almost-main'), recent = $('almost-recent');
+  if (!main || !recent) return;
+  const days = (crewDetail && crewDetail.dailyAlmost) || [];
+  const today = crewDetail && crewDetail.surgeToday;
+  if (!days.length) {
+    main.innerHTML = '<p class="muted">No Almost Famous yet — nobody\'s lost a heartbreaker (two points or less). Yet.</p>';
+    recent.innerHTML = '';
+    return;
+  }
+  const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPBR on the day`;
+  const top = days[0];
+  const isToday = top.date === today;
+  main.innerHTML = `
+    <div class="surge-winner"><span class="surge-name">${whoHtml(top.playerId, top.name)}</span><span class="almost-count">${top.closeLosses} close loss${top.closeLosses === 1 ? '' : 'es'}</span></div>
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)}${isToday ? '' : ' • today\'s Almost Famous is still to be decided'}</p>`;
+  recent.innerHTML = days.slice(1).map(d => `
+    <div class="surge-row"><span>${dayLabel(d.date)}</span><span class="surge-row-name">${whoHtml(d.playerId, d.name)}</span><span class="almost-count" style="font-size:15px">${d.closeLosses} close loss${d.closeLosses === 1 ? '' : 'es'}</span></div>`).join('');
+}
+
 function renderAwards() {
   const el = $('award-history');
   if (!el) return;
@@ -433,7 +475,9 @@ function renderAwards() {
   el.innerHTML = days.map(d => {
     const lines = [];
     if (d.pimp) lines.push(`<div class="award-line"><span class="award-tag">🏆 Pickle P.I.M.P.</span>${whoHtml(d.pimp.playerId, d.pimp.name)}<span class="surge-net-sm">+${fmt(d.pimp.net)}</span></div>`);
+    if (d.winner) lines.push(`<div class="award-line"><span class="award-tag">🏆 Biggest Winner</span>${whoHtml(d.winner.playerId, d.winner.name)}<span class="muted small">${d.winner.wins} win${d.winner.wins === 1 ? '' : 's'}</span></div>`);
     if (d.limp) lines.push(`<div class="award-line"><span class="award-tag">🥒 L.I.M.P. Pickle</span>${whoHtml(d.limp.playerId, d.limp.name)}<span class="muted small">${d.limp.losses} loss${d.limp.losses === 1 ? '' : 'es'}</span></div>`);
+    if (d.almost) lines.push(`<div class="award-line"><span class="award-tag">🎬 Almost Famous</span>${whoHtml(d.almost.playerId, d.almost.name)}<span class="muted small">${d.almost.closeLosses} close loss${d.almost.closeLosses === 1 ? '' : 'es'}</span></div>`);
     for (const g of (d.pickles || [])) {
       lines.push(`<div class="award-line"><span class="award-tag">🥒 Pickled</span>${g.winners.map(w => whoHtml(w.id, w.name)).join('<span class="muted"> & </span>')}<span class="muted small">blanked</span>${g.losers.map(w => whoHtml(w.id, w.name)).join('<span class="muted"> & </span>')}<span class="muted small">${g.score}</span></div>`);
     }
@@ -450,12 +494,16 @@ function renderCrew() {
     renderSurge();
     renderPickles();
     renderGherkins();
+    renderWinners();
+    renderAlmost();
     renderAwards();
     return;
   }
   renderSurge();
   renderPickles();
   renderGherkins();
+  renderWinners();
+  renderAlmost();
   renderAwards();
   $('invite-crew-name').textContent = crew.name;
   $('invite-code').textContent = crew.joinCode;
