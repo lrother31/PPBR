@@ -380,6 +380,27 @@ function renderPickles() {
     <div class="pickle-day"><div class="muted small">${dayLabel(d.date)}</div>${d.games.map(line).join('')}</div>`).join('');
 }
 
+function renderGherkins() {
+  const main = $('gherkin-main'), recent = $('gherkin-recent');
+  if (!main || !recent) return;
+  const days = (crewDetail && crewDetail.dailyGherkins) || [];
+  const today = crewDetail && crewDetail.surgeToday;
+  if (!days.length) {
+    main.innerHTML = '<p class="muted">No Gherkin yet — nobody\'s lost a game. The first tough day crowns the first Gherkin.</p>';
+    recent.innerHTML = '';
+    return;
+  }
+  const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPBR on the day`;
+  const top = days[0];
+  const isToday = top.date === today;
+  main.innerHTML = `
+    <div class="surge-winner"><span class="surge-name">${whoHtml(top.playerId, top.name)}</span><span class="gherkin-count">${top.losses} loss${top.losses === 1 ? '' : 'es'}</span></div>
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)} • most losses takes it, biggest PPBR drop breaks ties${isToday ? '' : ' • today\'s Gherkin is still to be decided'}</p>`;
+  recent.innerHTML = days.slice(1).map(d => `
+    <div class="surge-row"><span>${dayLabel(d.date)}</span><span class="surge-row-name">${whoHtml(d.playerId, d.name)}</span><span class="gherkin-count" style="font-size:15px">${d.losses} loss${d.losses === 1 ? '' : 'es'}</span></div>`).join('');
+}
+
 function renderSurge() {
   const main = $('surge-main'), recent = $('surge-recent');
   if (!main || !recent) return;
@@ -408,10 +429,12 @@ function renderCrew() {
     $('activity').innerHTML = '';
     renderSurge();
     renderPickles();
+    renderGherkins();
     return;
   }
   renderSurge();
   renderPickles();
+  renderGherkins();
   $('invite-crew-name').textContent = crew.name;
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
