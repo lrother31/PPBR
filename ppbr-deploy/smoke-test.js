@@ -186,6 +186,23 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const surge2 = await req('GET', `/api/crews/${crewId}`);
     check('surge: vetoed day has no mover', (surge2.json.dailyMovers || []).length === 0);
 
+    // 8c. 🥒 Got Pickled and Put Away: an 11–0 shutout makes the board; a veto clears it
+    const pickleGame = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 0,
+    });
+    check('pickle game logged', pickleGame.status === 201);
+    const pk1 = await req('GET', `/api/crews/${crewId}`);
+    const todayPickles = (pk1.json.dailyPickles || []).find(d => d.date === pk1.json.surgeToday);
+    check('pickle: shutout appears on the board', !!todayPickles && todayPickles.games.length === 1 && todayPickles.games[0].score === '11–0');
+    check('pickle: winners/losers carry ids and names for photos',
+      !!todayPickles && todayPickles.games[0].winners.some(w => w.id === larry.id && w.name === 'Larry Rother')
+      && todayPickles.games[0].losers.some(w => w.name === 'Test Player One'));
+    const pickleVeto = await req('POST', `/api/games/${pickleGame.json.game.id}/veto`, { playerId: adds[0].id });
+    check('pickle game vetoed', pickleVeto.status === 200);
+    const pk2 = await req('GET', `/api/crews/${crewId}`);
+    check('pickle: vetoed shutout leaves the board', (pk2.json.dailyPickles || []).length === 0);
+
     // 9. Rebaseline works and is logged
     const rb = await req('POST', `/api/players/${larry.id}/rebaseline`, { officialDupr: 4.10 });
     check('rebaseline sets PPBR to the new official DUPR', rb.status === 200 && rb.json.player.ppbr === 4.1);

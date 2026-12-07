@@ -246,7 +246,37 @@ app.get('/api/crews/:id', (req, res) => {
   }
   dailyMovers.sort((a, b) => b.date.localeCompare(a.date));
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday });
+  /* 🥒 Got Pickled and Put Away — shutouts (loser held to 0, winner 11+) in
+     this crew's counted games, grouped by Phoenix day, last 7 days. Voided
+     games drop off automatically since only counted games are read. */
+  const pickleRows = db.prepare(`
+    SELECT id, a1, a2, b1, b2, score_a, score_b, created_at FROM games
+    WHERE crew_id = ? AND status = 'counted'
+      AND ((score_a = 0 AND score_b >= 11) OR (score_b = 0 AND score_a >= 11))
+    ORDER BY created_at DESC`).all(crew.id);
+  const nameFor = (id) => { const p = getPlayer(id); return p ? p.name : 'Former player'; };
+  const picklesByDay = new Map();
+  for (const g of pickleRows) {
+    const day = phxDay(g.created_at);
+    if (day < cutoffDay) continue;
+    const aWon = g.score_a > g.score_b;
+    const winIds = aWon ? [g.a1, g.a2] : [g.b1, g.b2];
+    const loseIds = aWon ? [g.b1, g.b2] : [g.a1, g.a2];
+    const entry = {
+      gameId: g.id,
+      winners: winIds.map(id => ({ id, name: nameFor(id) })),
+      losers: loseIds.map(id => ({ id, name: nameFor(id) })),
+      score: `${Math.max(g.score_a, g.score_b)}–0`,
+      createdAt: g.created_at,
+    };
+    if (!picklesByDay.has(day)) picklesByDay.set(day, []);
+    picklesByDay.get(day).push(entry);
+  }
+  const dailyPickles = [...picklesByDay.entries()]
+    .map(([date, games]) => ({ date, games }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles });
 });
 
 // Courtside quick-add: create a brand-new player AND put them in this crew.
