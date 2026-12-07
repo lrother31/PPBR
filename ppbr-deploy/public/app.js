@@ -666,7 +666,7 @@ function wireEvents() {
   });
 
   $('btn-remove-me').addEventListener('click', async () => {
-    if (!confirm('Remove you from PPBR permanently? Your card, photo, phone number, and rating history will be deleted. Games you played will be removed and the other players\' ratings restored. This can\'t be undone.')) return;
+    if (!confirm('Remove you from PPBR permanently? Your card, photo, phone number, and rating history will be deleted. Games you played stay on record for the other players — their ratings don\'t change — with your name shown as "Former player." This can\'t be undone.')) return;
     try {
       await api(`/api/players/${me.id}`, { method: 'DELETE' });
       store.meId = null;
