@@ -100,6 +100,12 @@ CREATE TABLE IF NOT EXISTS checkins (
 );
 `);
 
+// --- Migration: players.removed_at (self-removal tombstone) for DBs created earlier. ---
+const playerCols = db.prepare('PRAGMA table_info(players)').all().map(c => c.name);
+if (!playerCols.includes('removed_at')) {
+  db.exec('ALTER TABLE players ADD COLUMN removed_at TEXT');
+}
+
 // --- Seed: the one and only crew. Nothing else. ---
 const nowIso = () => new Date().toISOString();
 const seedCrew = db.prepare('SELECT id FROM crews WHERE join_code = ?').get('OCOTILLO-PPBR');
