@@ -106,6 +106,19 @@ if (!playerCols.includes('removed_at')) {
   db.exec('ALTER TABLE players ADD COLUMN removed_at TEXT');
 }
 
+// --- Migration: crew creation support — who created the crew, whether it is
+// a standing crew ('crew') or a one-off session ('sesh'), and when a sesh ended. ---
+const crewCols = db.prepare('PRAGMA table_info(crews)').all().map(c => c.name);
+if (!crewCols.includes('created_by')) {
+  db.exec('ALTER TABLE crews ADD COLUMN created_by INTEGER REFERENCES players(id)');
+}
+if (!crewCols.includes('kind')) {
+  db.exec("ALTER TABLE crews ADD COLUMN kind TEXT NOT NULL DEFAULT 'crew'");
+}
+if (!crewCols.includes('ended_at')) {
+  db.exec('ALTER TABLE crews ADD COLUMN ended_at TEXT');
+}
+
 // --- Seed: the one and only crew. Nothing else. ---
 const nowIso = () => new Date().toISOString();
 const seedCrew = db.prepare('SELECT id FROM crews WHERE join_code = ?').get('OCOTILLO-PPBR');
