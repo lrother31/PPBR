@@ -52,9 +52,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     // 2. Join URL serves the join page
     const joinPage = await fetch(BASE + '/join/OCOTILLO-PPBR');
     const joinHtml = await joinPage.text();
-    check('GET /join/OCOTILLO-PPBR serves the app page', joinPage.status === 200 && joinHtml.includes('Create your player card'));
+    check('GET /join/OCOTILLO-PPBR serves the app page', joinPage.status === 200 && joinHtml.includes('Welcome back'));
     const homePage = await fetch(BASE + '/');
+    const homeHtml = await homePage.text();
     check('GET / serves the app page', homePage.status === 200);
+    check('onboarding leads with Welcome back, create card below it',
+      homeHtml.indexOf('Welcome back') > -1 &&
+      homeHtml.indexOf('Welcome back') < homeHtml.indexOf("Haven't created a player card yet?"));
 
     // 3. Create a player (baseline = official DUPR)
     const p1 = await req('POST', '/api/players', { name: 'Larry Rother', officialDupr: 4.03, duprId: 'PW29DG', phone: '480-824-8218' });
@@ -163,6 +167,33 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     // 11. Check-in works
     const ci = await req('POST', '/api/checkins', { playerId: larry.id, crewId, venue: 'Life Time – Ocotillo' });
     check('manual check-in succeeds', ci.status === 201);
+
+    // 11b. Privacy: phone numbers are never exposed in API responses
+    const rosterNow = await req('GET', `/api/crews/${crewId}`);
+    check('roster entries carry no phone field', rosterNow.json.roster.every(r => !('phone' in r)));
+    check('player fetch carries no phone field', !('phone' in (await req('GET', `/api/players/${larry.id}`)).json.player));
+
+    // 11c. Self-removal: log a fresh game, then remove Test Player Three and
+    // verify the other three are restored exactly and the card is gone.
+    const preGame = {};
+    for (const p of [larry, ...adds]) preGame[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player;
+    const game2 = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[0].id, opp1Id: adds[1].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 5,
+    });
+    check('second game logged for removal test', game2.status === 201);
+    const rm = await req('DELETE', `/api/players/${adds[2].id}`);
+    check('self-removal succeeds', rm.status === 200 && rm.json.removed === true);
+    const gone = await req('GET', `/api/players/${adds[2].id}`);
+    check('removed player is gone (404)', gone.status === 404);
+    let restoredAll = true;
+    for (const p of [larry, adds[0], adds[1]]) {
+      const nowP = (await req('GET', `/api/players/${p.id}`)).json.player;
+      if (nowP.ppbr !== preGame[p.id].ppbr || nowP.gamesPlayed !== preGame[p.id].gamesPlayed) restoredAll = false;
+    }
+    check('removal restored the other three players exactly', restoredAll);
+    const boot2 = await req('GET', '/api/bootstrap');
+    check('player count drops to 3 after removal', boot2.json.playerCount === 3);
 
     // 12. DUPR 0.5 rule (Nov 2026 update): team averages 0.5+ apart, higher-rated
     // team wins -> all four ratings stay exactly where they were.

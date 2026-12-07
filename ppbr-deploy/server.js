@@ -54,7 +54,7 @@ function publicPlayer(p) {
     firstName: p.name.trim().split(/\s+/)[0],
     officialDupr: p.official_dupr,
     duprId: p.dupr_id,
-    phone: p.phone,
+    // phone is deliberately NOT exposed: it stays server-side, used only for card reclaim.
     ppbr: p.ppbr,
     baselinePpbr: p.baseline_ppbr,
     photo: p.photo,
@@ -115,6 +115,47 @@ app.post('/api/players/reclaim', (req, res) => {
   if (!matches.length) return bad(res, 404, 'No card found with that DUPR ID / phone number. Check it and try again — or create your card above.');
   if (matches.length > 1) return bad(res, 409, 'That matches more than one card — ask Larry to sort it out.');
   res.json({ player: publicPlayer(matches[0]) });
+});
+
+/* Self-removal: a player deletes their own card and personal data.
+   Games they played are removed and the other three players' ratings are
+   restored exactly (same math as a veto). */
+app.delete('/api/players/:id', (req, res) => {
+  const p = getPlayer(Number(req.params.id));
+  if (!p) return bad(res, 404, 'Player not found.');
+  const ts = nowIso();
+  tx(() => {
+    const counted = db.prepare(
+      "SELECT * FROM games WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)"
+    ).all(p.id, p.id, p.id, p.id);
+    for (const g of counted) {
+      const moves = db.prepare('SELECT * FROM game_moves WHERE game_id = ?').all(g.id);
+      for (const m of moves) {
+        if (m.player_id === p.id) continue;
+        const other = getPlayer(m.player_id);
+        if (!other) continue;
+        const restored = round3(other.ppbr - m.delta);
+        db.prepare('UPDATE players SET ppbr = ?, games_played = MAX(0, games_played - 1) WHERE id = ?')
+          .run(restored, other.id);
+        db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(other.id, g.id, 'veto_reversal', other.ppbr, restored, 'Game removed because a player left PPBR — ratings restored', ts);
+      }
+    }
+    const allGames = db.prepare(
+      'SELECT id FROM games WHERE a1 = ? OR a2 = ? OR b1 = ? OR b2 = ? OR submitted_by = ?'
+    ).all(p.id, p.id, p.id, p.id, p.id);
+    for (const g of allGames) {
+      db.prepare('UPDATE rating_history SET game_id = NULL WHERE game_id = ?').run(g.id);
+      db.prepare('DELETE FROM game_moves WHERE game_id = ?').run(g.id);
+      db.prepare('DELETE FROM games WHERE id = ?').run(g.id);
+    }
+    db.prepare('DELETE FROM activity WHERE player_id = ?').run(p.id);
+    db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(p.id);
+    db.prepare('DELETE FROM checkins WHERE player_id = ?').run(p.id);
+    db.prepare('DELETE FROM crew_members WHERE player_id = ?').run(p.id);
+    db.prepare('DELETE FROM players WHERE id = ?').run(p.id);
+  });
+  res.json({ removed: true });
 });
 
 app.get('/api/players/:id', (req, res) => {
