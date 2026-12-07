@@ -421,6 +421,26 @@ function renderSurge() {
     <div class="surge-row"><span>${dayLabel(m.date)}</span><span class="surge-row-name">${whoHtml(m.playerId, m.name)}</span><span class="surge-net-sm">+${fmt(m.net)}</span></div>`).join('');
 }
 
+function renderAwards() {
+  const el = $('award-history');
+  if (!el) return;
+  const days = (crewDetail && crewDetail.awardHistory) || [];
+  if (!days.length) {
+    el.innerHTML = '<p class="muted">No awards yet — the first day of games starts the history.</p>';
+    return;
+  }
+  const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  el.innerHTML = days.map(d => {
+    const lines = [];
+    if (d.pimp) lines.push(`<div class="award-line"><span class="award-tag">🏆 Pickle P.I.M.P.</span>${whoHtml(d.pimp.playerId, d.pimp.name)}<span class="surge-net-sm">+${fmt(d.pimp.net)}</span></div>`);
+    if (d.limp) lines.push(`<div class="award-line"><span class="award-tag">🥒 L.I.M.P. Pickle</span>${whoHtml(d.limp.playerId, d.limp.name)}<span class="muted small">${d.limp.losses} loss${d.limp.losses === 1 ? '' : 'es'}</span></div>`);
+    for (const g of (d.pickles || [])) {
+      lines.push(`<div class="award-line"><span class="award-tag">🥒 Pickled</span>${g.winners.map(w => whoHtml(w.id, w.name)).join('<span class="muted"> & </span>')}<span class="muted small">blanked</span>${g.losers.map(w => whoHtml(w.id, w.name)).join('<span class="muted"> & </span>')}<span class="muted small">${g.score}</span></div>`);
+    }
+    return `<div class="award-day"><div class="award-date">${dayLabel(d.date)}</div>${lines.join('')}</div>`;
+  }).join('');
+}
+
 function renderCrew() {
   const crew = currentCrew();
   if (!crew || !crewDetail) {
@@ -430,11 +450,13 @@ function renderCrew() {
     renderSurge();
     renderPickles();
     renderGherkins();
+    renderAwards();
     return;
   }
   renderSurge();
   renderPickles();
   renderGherkins();
+  renderAwards();
   $('invite-crew-name').textContent = crew.name;
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;

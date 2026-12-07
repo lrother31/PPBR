@@ -42,6 +42,11 @@ main { max-width: 560px; margin: 0 auto; padding: 10px 12px; }
 .surge-name { font-size: 24px; font-weight: 800; color: var(--ink); }
 .surge-net { font-size: 24px; font-weight: 800; color: var(--green); }
 .surge-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid #eee3ae; font-size: 14px; }
+.award-day { padding: 8px 0 4px; border-top: 1px solid #e6ece7; }
+.award-day:first-child { border-top: none; padding-top: 0; }
+.award-date { font-weight: 800; margin-bottom: 4px; }
+.award-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 3px 0; font-size: 14px; }
+.award-tag { font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); min-width: 118px; }
 .surge-row-name { font-weight: 600; }
 .surge-net-sm { font-weight: 700; color: var(--green); }
 .card.pickle-card { border: 3px solid var(--court); background: #f2fbf5; }
