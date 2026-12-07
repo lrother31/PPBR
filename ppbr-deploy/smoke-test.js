@@ -99,6 +99,16 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const rc5 = await req('POST', '/api/players/reclaim', { phone: '480-555-9999' });
     check('reclaim unknown phone -> 404', rc5.status === 404);
 
+    // 3d. Duplicate phone on create: blocked with the existing card offered,
+    // and no second player is made (format differences don't slip past).
+    const bootBefore = await req('GET', '/api/bootstrap');
+    const dupCreate = await req('POST', '/api/players', { name: 'Larry Clone', officialDupr: 3.5, phone: '1 (480) 824-8218' });
+    check('duplicate phone create -> 409', dupCreate.status === 409 && dupCreate.json.code === 'DUPLICATE_PHONE');
+    check('duplicate response names the existing card',
+      !!dupCreate.json.existingPlayer && dupCreate.json.existingPlayer.id === larry.id);
+    const bootAfter = await req('GET', '/api/bootstrap');
+    check('no duplicate player was created', bootAfter.json.playerCount === bootBefore.json.playerCount);
+
     // 4. Join crew with a LOWERCASE code — instant, no approval
     const join = await req('POST', '/api/crews/join', { playerId: larry.id, code: 'ocotillo-ppbr' });
     check('join with lowercase code succeeds', join.status === 201 && join.json.alreadyMember === false);
@@ -374,6 +384,15 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('sesh: logging into an ended sesh is blocked', sg2.status === 400);
     const endCrew = await req('POST', `/api/crews/${tCrew.id}/end`, { playerId: larry.id });
     check('crews: a regular crew cannot be ended', endCrew.status === 400);
+
+    // 13. A removed player's phone number is free again: removal nulls the
+    // phone, so the duplicate guard must not block a fresh sign-up with it.
+    const tempP = await req('POST', '/api/players', { name: 'Temp Player', officialDupr: 3.25, phone: '480-555-7777' });
+    check('temp player created', tempP.status === 201);
+    const tempDel = await req('DELETE', `/api/players/${tempP.json.player.id}`);
+    check('temp player removed', tempDel.status === 200);
+    const tempRe = await req('POST', '/api/players', { name: 'Temp Player', officialDupr: 3.25, phone: '(480) 555-7777' });
+    check('removed phone can sign up fresh (no false duplicate)', tempRe.status === 201);
   } finally {
     server.kill('SIGTERM');
     await sleep(300);

@@ -88,6 +88,19 @@ app.post('/api/players', (req, res) => {
   if (!name || !String(name).trim()) return bad(res, 400, 'Please enter your name.');
   if (!validDupr(officialDupr)) return bad(res, 400, 'Please enter your official DUPR (a number like 3.85).');
   if (phoneDigits(phone).length < 7) return bad(res, 400, 'Please enter your phone number — it is how you get your card back on any phone or browser.');
+  /* One card per phone number: if this number already has a card, don't make
+     a duplicate — tell the client so it can offer to load the existing card.
+     (Removed players have phone NULL, so a removed number can sign up fresh.) */
+  const wantDigits = phoneDigits(phone);
+  const existing = db.prepare('SELECT * FROM players WHERE phone IS NOT NULL').all()
+    .find(p => phoneDigits(p.phone) === wantDigits);
+  if (existing) {
+    return res.status(409).json({
+      error: 'That phone number already has a player card.',
+      code: 'DUPLICATE_PHONE',
+      existingPlayer: publicPlayer(existing),
+    });
+  }
   const dupr = round3(Number(officialDupr));
   const ts = nowIso();
   const info = db.prepare(
