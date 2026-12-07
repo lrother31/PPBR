@@ -314,6 +314,66 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.7), b2: mk('b2', 3.7) }, 11, 8);
     check('within 0.5: usual performance-vs-expectation math still applies',
       close.a1 !== 0 && close.b1 !== 0, JSON.stringify(close));
+
+    // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
+    // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;
+    // ending a sesh (creator only) locks its breakdown and blocks logging.
+    const q4 = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'Test Player Four', officialDupr: 3.5 });
+    check('crews: fourth active player quick-added for crew tests', q4.status === 201 && !!q4.json.player);
+    const fourth = q4.json.player;
+    const cc1 = await req('POST', '/api/crews', { playerId: larry.id, name: 'Tuesday Night Crew', kind: 'crew' });
+    check('crews: Larry creates a regular crew with its own join code',
+      cc1.status === 201 && !!cc1.json.crew && !!cc1.json.crew.joinCode && cc1.json.crew.joinCode !== 'OCOTILLO-PPBR',
+      JSON.stringify(cc1.json).slice(0, 200));
+    const tCrew = cc1.json.crew;
+    check('crews: creator is a member and kind is crew',
+      !!tCrew && tCrew.kind === 'crew' && (cc1.json.crews || []).some(c => c.id === tCrew.id));
+    const ccBad = await req('POST', '/api/crews', { playerId: larry.id, name: 'x', kind: 'crew' });
+    check('crews: a one-letter crew name is rejected', ccBad.status === 400);
+    for (const p of [adds[0], adds[1], fourth]) {
+      const j = await req('POST', '/api/crews/join', { playerId: p.id, code: tCrew.joinCode });
+      check(`crews: ${p.name} joins the new crew by its code`, j.status === 201 || j.status === 200);
+    }
+    const beforeCross = (await req('GET', `/api/players/${larry.id}`)).json.player.ppbr;
+    const xg = await req('POST', '/api/games', {
+      crewId: tCrew.id, submittedBy: larry.id, partnerId: adds[0].id, opp1Id: adds[1].id, opp2Id: fourth.id,
+      scoreMine: 11, scoreOpp: 4,
+    });
+    check('crews: game logged in the new crew', xg.status === 201, JSON.stringify(xg.json).slice(0, 200));
+    const afterCross = (await req('GET', `/api/players/${larry.id}`)).json.player.ppbr;
+    const oldCrewView = await req('GET', `/api/crews/${crewId}`);
+    const larryInOld = (oldCrewView.json.roster || []).find(p => p.id === larry.id);
+    check('crews: one PPBR — moved by the new-crew game and seen moved in the old crew',
+      afterCross !== beforeCross && !!larryInOld && Math.abs(larryInOld.ppbr - afterCross) < 0.0005,
+      `before=${beforeCross} after=${afterCross} oldCrewSees=${larryInOld && larryInOld.ppbr}`);
+    const cc2 = await req('POST', '/api/crews', { playerId: adds[0].id, name: '', kind: 'sesh' });
+    check('sesh: blank name auto-names a Quick Pickle Sesh',
+      cc2.status === 201 && /Quick Pickle Sesh/.test(cc2.json.crew.name), JSON.stringify(cc2.json).slice(0, 200));
+    const sesh = cc2.json.crew;
+    for (const p of [larry, adds[1], fourth]) {
+      await req('POST', '/api/crews/join', { playerId: p.id, code: sesh.joinCode });
+    }
+    const sg = await req('POST', '/api/games', {
+      crewId: sesh.id, submittedBy: adds[0].id, partnerId: larry.id, opp1Id: adds[1].id, opp2Id: fourth.id,
+      scoreMine: 11, scoreOpp: 0,
+    });
+    check('sesh: shutout game logged in the sesh', sg.status === 201);
+    const seshDetail = await req('GET', `/api/crews/${sesh.id}`);
+    check('sesh: recap counts the game and the pickling',
+      !!seshDetail.json.seshAwards && seshDetail.json.seshAwards.games === 1 && seshDetail.json.seshAwards.pickles.length === 1);
+    check('sesh: recap names a Big Dill with 1 win',
+      !!seshDetail.json.seshAwards.winner && seshDetail.json.seshAwards.winner.count === 1);
+    const endByOther = await req('POST', `/api/crews/${sesh.id}/end`, { playerId: larry.id });
+    check('sesh: a non-creator cannot end it', endByOther.status === 403);
+    const endOk = await req('POST', `/api/crews/${sesh.id}/end`, { playerId: adds[0].id });
+    check('sesh: the creator ends it', endOk.status === 200 && endOk.json.ended === true);
+    const sg2 = await req('POST', '/api/games', {
+      crewId: sesh.id, submittedBy: adds[0].id, partnerId: larry.id, opp1Id: adds[1].id, opp2Id: fourth.id,
+      scoreMine: 11, scoreOpp: 5,
+    });
+    check('sesh: logging into an ended sesh is blocked', sg2.status === 400);
+    const endCrew = await req('POST', `/api/crews/${tCrew.id}/end`, { playerId: larry.id });
+    check('crews: a regular crew cannot be ended', endCrew.status === 400);
   } finally {
     server.kill('SIGTERM');
     await sleep(300);

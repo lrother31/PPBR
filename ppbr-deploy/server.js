@@ -139,10 +139,7 @@ app.delete('/api/players/:id', (req, res) => {
 app.get('/api/players/:id', (req, res) => {
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
-  const crews = db.prepare(
-    'SELECT c.id, c.name, c.join_code AS joinCode FROM crews c JOIN crew_members m ON m.crew_id = c.id WHERE m.player_id = ? ORDER BY c.id'
-  ).all(p.id);
-  res.json({ player: publicPlayer(p), crews });
+  res.json({ player: publicPlayer(p), crews: playerCrews(p.id) });
 });
 
 app.post('/api/players/:id/photo', (req, res) => {
@@ -178,6 +175,73 @@ app.post('/api/players/:id/rebaseline', (req, res) => {
 });
 
 /* ---------------- crew join / roster ---------------- */
+
+/* A player's crews, with kind (crew | sesh), creator and member count —
+   powers the crew switcher on the Crew tab. */
+function playerCrews(playerId) {
+  return db.prepare(`SELECT c.id, c.name, c.join_code AS joinCode, c.kind, c.created_by AS createdBy, c.ended_at AS endedAt,
+      (SELECT COUNT(*) FROM crew_members m WHERE m.crew_id = c.id) AS memberCount
+    FROM crews c JOIN crew_members m ON m.crew_id = c.id WHERE m.player_id = ? ORDER BY c.id`).all(playerId);
+}
+
+/* Create a crew or a Quick Pickle Sesh. Anyone with a player card can create
+   one; the creator is its first member and gets a unique join code to share.
+   A player's ONE PPBR lives on their player record, so it follows them into
+   every crew and sesh automatically. */
+app.post('/api/crews', (req, res) => {
+  const { playerId, name, kind } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  const k = kind === 'sesh' ? 'sesh' : 'crew';
+  let clean = String(name || '').trim().replace(/\s+/g, ' ');
+  if (k === 'crew' && clean.length < 2) return bad(res, 400, 'Give your crew a name (at least 2 characters).');
+  if (clean.length > 48) clean = clean.slice(0, 48);
+  if (!clean) {
+    const label = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Phoenix', month: 'short', day: 'numeric' }).format(new Date());
+    clean = `Quick Pickle Sesh — ${label}`;
+  }
+  const base = (clean.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || 'CREW');
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let code = null;
+  for (let i = 0; i < 12 && !code; i++) {
+    const suffix = Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+    const cand = `${base}-${suffix}`;
+    if (!db.prepare('SELECT 1 FROM crews WHERE join_code = ?').get(cand)) code = cand;
+  }
+  if (!code) return bad(res, 500, 'Could not create a join code — try again.');
+  const ts = nowIso();
+  const crewId = tx(() => {
+    const info = db.prepare('INSERT INTO crews (name, join_code, created_at, created_by, kind) VALUES (?, ?, ?, ?, ?)')
+      .run(clean, code, ts, p.id, k);
+    const id = Number(info.lastInsertRowid);
+    db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(id, p.id, ts);
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, p.id, 'join', k === 'sesh' ? `${p.name} started this Quick Pickle Sesh` : `${p.name} created ${clean}`, ts);
+    return id;
+  });
+  const crews = playerCrews(p.id);
+  res.status(201).json({ crew: crews.find(c => c.id === crewId), crews });
+});
+
+/* End a Quick Pickle Sesh (its creator only). The sesh's games and awards
+   stay as the final breakdown; no new games can be logged in it. */
+app.post('/api/crews/:id/end', (req, res) => {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return bad(res, 404, 'Crew not found.');
+  const { playerId } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  if (crew.kind !== 'sesh') return bad(res, 400, 'Only a Quick Pickle Sesh can be ended — regular crews keep going.');
+  if (crew.ended_at) return bad(res, 400, 'This sesh has already ended.');
+  if (crew.created_by !== p.id) return bad(res, 403, 'Only the player who started this sesh can end it.');
+  const ts = nowIso();
+  tx(() => {
+    db.prepare('UPDATE crews SET ended_at = ? WHERE id = ?').run(ts, crew.id);
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(crew.id, p.id, 'join', `${p.name} ended the sesh — final breakdown is locked in`, ts);
+  });
+  res.json({ ended: true, endedAt: ts });
+});
 
 app.post('/api/crews/join', (req, res) => {
   const { playerId, code } = req.body || {};
@@ -371,7 +435,56 @@ app.get('/api/crews/:id', (req, res) => {
     almost: almostByDay.get(date) || null,
   }));
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory });
+  /* ⚡ Quick Pickle Sesh recap — for a sesh, the same five awards computed
+     over ALL of the sesh's counted games (a sesh is one outing, so its whole
+     game list IS the breakdown), not per day. */
+  let seshAwards = null;
+  if (crew.kind === 'sesh') {
+    const wins = new Map(), losses = new Map(), closeL = new Map(), nets = new Map();
+    const pickles = [];
+    for (const g of dayGames) {
+      if (g.score_a === g.score_b) continue;
+      const winners = g.score_a > g.score_b ? [g.a1, g.a2] : [g.b1, g.b2];
+      const losers = g.score_a > g.score_b ? [g.b1, g.b2] : [g.a1, g.a2];
+      const margin = Math.abs(g.score_a - g.score_b);
+      for (const pid of winners) if (memberIds.has(pid)) wins.set(pid, (wins.get(pid) || 0) + 1);
+      for (const pid of losers) if (memberIds.has(pid)) {
+        losses.set(pid, (losses.get(pid) || 0) + 1);
+        if (margin <= 2) closeL.set(pid, (closeL.get(pid) || 0) + 1);
+      }
+      if (Math.min(g.score_a, g.score_b) === 0) {
+        pickles.push({
+          a1: winners[0], a2: winners[1], b1: losers[0], b2: losers[1],
+          a1Name: nameById.get(winners[0]) || 'Former player', a2Name: nameById.get(winners[1]) || 'Former player',
+          b1Name: nameById.get(losers[0]) || 'Former player', b2Name: nameById.get(losers[1]) || 'Former player',
+          scoreA: Math.max(g.score_a, g.score_b), scoreB: 0,
+        });
+      }
+    }
+    const moveRows = db.prepare(`SELECT mv.player_id AS pid, SUM(mv.delta) AS net FROM game_moves mv
+      JOIN games g ON g.id = mv.game_id WHERE g.crew_id = ? AND g.status = 'counted' GROUP BY mv.player_id`).all(crew.id);
+    for (const r of moveRows) nets.set(r.pid, round3(r.net));
+    const pickBest = (map, tieHigh) => {
+      let best = null;
+      for (const [pid, n] of map) {
+        const cand = { playerId: pid, name: nameById.get(pid) || 'Former player', count: n, net: nets.get(pid) || 0 };
+        if (!best || cand.count > best.count || (cand.count === best.count && (tieHigh ? cand.net > best.net : cand.net < best.net))) best = cand;
+      }
+      return best;
+    };
+    let pimp = null;
+    for (const [pid, net] of nets) {
+      if (net <= 0) continue;
+      const cand = { playerId: pid, name: nameById.get(pid) || 'Former player', net };
+      if (!pimp || cand.net > pimp.net) pimp = cand;
+    }
+    seshAwards = {
+      games: dayGames.filter(g => g.score_a !== g.score_b).length,
+      pimp, winner: pickBest(wins, true), limp: pickBest(losses, false), almost: pickBest(closeL, false), pickles,
+    };
+  }
+
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
 });
 
 // Courtside quick-add: create a brand-new player AND put them in this crew.
@@ -445,6 +558,7 @@ app.post('/api/games', (req, res) => {
   const { crewId, submittedBy, partnerId, opp1Id, opp2Id, scoreMine, scoreOpp } = req.body || {};
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(crewId));
   if (!crew) return bad(res, 404, 'Crew not found.');
+  if (crew.ended_at) return bad(res, 400, 'This sesh has ended — its final breakdown is locked in. Start a new sesh or switch crews to keep logging.');
   const me = getPlayer(Number(submittedBy));
   const partner = getPlayer(Number(partnerId));
   const o1 = getPlayer(Number(opp1Id));
