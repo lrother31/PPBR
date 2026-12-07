@@ -448,7 +448,7 @@ function renderAlmost() {
   const days = (crewDetail && crewDetail.dailyAlmost) || [];
   const today = crewDetail && crewDetail.surgeToday;
   if (!days.length) {
-    main.innerHTML = '<p class="muted">No Almost Famous yet — nobody\'s lost a heartbreaker (two points or less). Yet.</p>';
+    main.innerHTML = '<p class="muted">Nobody\'s come up One Pickle Short yet — no heartbreaker losses (two points or less). Yet.</p>';
     recent.innerHTML = '';
     return;
   }
@@ -458,7 +458,7 @@ function renderAlmost() {
   const isToday = top.date === today;
   main.innerHTML = `
     <div class="surge-winner"><span class="surge-name">${whoHtml(top.playerId, top.name)}</span><span class="almost-count">${top.closeLosses} close loss${top.closeLosses === 1 ? '' : 'es'}</span></div>
-    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)}${isToday ? '' : ' • today\'s Almost Famous is still to be decided'}</p>`;
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)}${isToday ? '' : ' • today\'s One Pickle Short is still to be decided'}</p>`;
   recent.innerHTML = days.slice(1).map(d => `
     <div class="surge-row"><span>${dayLabel(d.date)}</span><span class="surge-row-name">${whoHtml(d.playerId, d.name)}</span><span class="almost-count" style="font-size:15px">${d.closeLosses} close loss${d.closeLosses === 1 ? '' : 'es'}</span></div>`).join('');
 }
@@ -477,7 +477,7 @@ function renderAwards() {
     if (d.pimp) lines.push(`<div class="award-line"><span class="award-tag">🏆 Pickle P.I.M.P.</span>${whoHtml(d.pimp.playerId, d.pimp.name)}<span class="surge-net-sm">+${fmt(d.pimp.net)}</span></div>`);
     if (d.winner) lines.push(`<div class="award-line"><span class="award-tag">🏆 The Big Dill</span>${whoHtml(d.winner.playerId, d.winner.name)}<span class="muted small">${d.winner.wins} win${d.winner.wins === 1 ? '' : 's'}</span></div>`);
     if (d.limp) lines.push(`<div class="award-line"><span class="award-tag">🥒 L.I.M.P. Pickle</span>${whoHtml(d.limp.playerId, d.limp.name)}<span class="muted small">${d.limp.losses} loss${d.limp.losses === 1 ? '' : 'es'}</span></div>`);
-    if (d.almost) lines.push(`<div class="award-line"><span class="award-tag">🎬 Almost Famous</span>${whoHtml(d.almost.playerId, d.almost.name)}<span class="muted small">${d.almost.closeLosses} close loss${d.almost.closeLosses === 1 ? '' : 'es'}</span></div>`);
+    if (d.almost) lines.push(`<div class="award-line"><span class="award-tag">🥒 One Pickle Short</span>${whoHtml(d.almost.playerId, d.almost.name)}<span class="muted small">${d.almost.closeLosses} close loss${d.almost.closeLosses === 1 ? '' : 'es'}</span></div>`);
     for (const g of (d.pickles || [])) {
       lines.push(`<div class="award-line"><span class="award-tag">🥒 Pickled</span>${g.winners.map(w => whoHtml(w.id, w.name)).join('<span class="muted"> & </span>')}<span class="muted small">blanked</span>${g.losers.map(w => whoHtml(w.id, w.name)).join('<span class="muted"> & </span>')}<span class="muted small">${g.score}</span></div>`);
     }
