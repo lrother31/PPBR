@@ -276,7 +276,36 @@ app.get('/api/crews/:id', (req, res) => {
     .map(([date, games]) => ({ date, games }))
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles });
+  /* 🥒 The Gherkin Who Got Got — the day's hard-luck award: most losses in
+     counted games that day; ties broken by the biggest PPBR drop that day
+     (net from the same game/veto history pass as The Surge). */
+  const dayGames = db.prepare(
+    "SELECT a1, a2, b1, b2, score_a, score_b, created_at FROM games WHERE crew_id = ? AND status = 'counted' ORDER BY created_at ASC"
+  ).all(crew.id);
+  const lossByDay = new Map();
+  for (const g of dayGames) {
+    if (g.score_a === g.score_b) continue;
+    const day = phxDay(g.created_at);
+    if (day < cutoffDay) continue;
+    if (!lossByDay.has(day)) lossByDay.set(day, new Map());
+    const m = lossByDay.get(day);
+    const losers = g.score_a < g.score_b ? [g.a1, g.a2] : [g.b1, g.b2];
+    for (const pid of losers) if (memberIds.has(pid)) m.set(pid, (m.get(pid) || 0) + 1);
+  }
+  const dailyGherkins = [];
+  for (const [day, m] of lossByDay) {
+    let best = null;
+    for (const [pid, losses] of m) {
+      const rec = byDay.has(day) ? byDay.get(day).get(pid) : null;
+      const net = rec ? round3(rec.end - rec.start) : 0;
+      const cand = { date: day, playerId: pid, name: nameById.get(pid) || 'Former player', losses, net };
+      if (!best || cand.losses > best.losses || (cand.losses === best.losses && cand.net < best.net)) best = cand;
+    }
+    if (best) dailyGherkins.push(best);
+  }
+  dailyGherkins.sort((a, b) => b.date.localeCompare(a.date));
+
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins });
 });
 
 // Courtside quick-add: create a brand-new player AND put them in this crew.

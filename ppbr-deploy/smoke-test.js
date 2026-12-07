@@ -203,6 +203,25 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const pk2 = await req('GET', `/api/crews/${crewId}`);
     check('pickle: vetoed shutout leaves the board', (pk2.json.dailyPickles || []).length === 0);
 
+    // 8d. 🥒 The Gherkin Who Got Got: most losses wins; PPBR drop breaks ties; vetoes unwind it
+    const gA = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 3,
+    });
+    const gB = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: adds[1].id, opp1Id: adds[0].id, opp2Id: adds[2].id,
+      scoreMine: 11, scoreOpp: 6,
+    });
+    check('gherkin games logged', gA.status === 201 && gB.status === 201);
+    const gh1 = await req('GET', `/api/crews/${crewId}`);
+    const todayGherkin = (gh1.json.dailyGherkins || []).find(d => d.date === gh1.json.surgeToday);
+    check('gherkin: a hard-luck winner exists with 2 losses',
+      !!todayGherkin && todayGherkin.losses === 2 && [adds[0].id, adds[2].id].includes(todayGherkin.playerId));
+    await req('POST', `/api/games/${gB.json.game.id}/veto`, { playerId: adds[0].id });
+    await req('POST', `/api/games/${gA.json.game.id}/veto`, { playerId: adds[0].id });
+    const gh2 = await req('GET', `/api/crews/${crewId}`);
+    check('gherkin: vetoing the losses clears the board', (gh2.json.dailyGherkins || []).length === 0);
+
     // 9. Rebaseline works and is logged
     const rb = await req('POST', `/api/players/${larry.id}/rebaseline`, { officialDupr: 4.10 });
     check('rebaseline sets PPBR to the new official DUPR', rb.status === 200 && rb.json.player.ppbr === 4.1);
