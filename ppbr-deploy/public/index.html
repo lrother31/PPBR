@@ -31,12 +31,9 @@
 
     <div class="card welcome" id="card-welcome">
       <h1>Welcome back</h1>
-      <p>Already have a player card? Enter your <strong>phone number</strong> or <strong>DUPR ID</strong> to open your card — it works on any phone or browser.</p>
+      <p>Already have a player card? Enter your <strong>phone number</strong> to open your card — it works on any phone or browser.</p>
       <label>Phone number
         <input id="ob-reclaim-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234">
-      </label>
-      <label>DUPR ID
-        <input id="ob-reclaim-id" type="text" placeholder="e.g. PW29DG" autocapitalize="characters">
       </label>
       <button id="ob-reclaim" class="btn primary big">Get my card back</button>
       <p id="ob-reclaim-msg" class="muted"></p>
@@ -55,9 +52,6 @@
       <label>Your official DUPR <span class="hint">(your starting PPBR)</span>
         <input id="ob-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.85">
       </label>
-      <label>DUPR ID <span class="hint">(optional — only helps tell namesakes apart)</span>
-        <input id="ob-duprid" type="text" placeholder="e.g. PW29DG">
-      </label>
       <label>Phone <span class="hint">(required — it's how you get your card back on any phone or browser)</span>
         <input id="ob-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234">
       </label>
@@ -65,7 +59,7 @@
         Linking or entering your DUPR here never sends anything to DUPR. PPBR games are pickup-only and unofficial — your official DUPR can only change through official DUPR events.
       </div>
       <div class="disclaimer small">
-        <strong>Your privacy:</strong> We only ask for your name, DUPR rating, DUPR ID (optional), phone number, and an optional photo. Your phone number is used for one thing only — getting your card back when you open PPBR on a new phone or browser. It's never shown to other players, never sold or shared, and never used for marketing. Your name, photo, and ratings are visible to your crew. PPBR is run by Larry for the Ocotillo Crew and hosted on Render, a U.S. hosting company, where the data is stored. You can remove your card and data yourself anytime with the "Remove me from PPBR" button on your card.
+        <strong>Your privacy:</strong> We only ask for your name, DUPR rating, phone number, and an optional photo. Your phone number is used for one thing only — getting your card back when you open PPBR on a new phone or browser. It's never shown to other players, never sold or shared, and never used for marketing. Your name, photo, and ratings are visible to your crew. PPBR is run by Larry for the Ocotillo Crew and hosted on Render, a U.S. hosting company, where the data is stored. You can remove your card and data yourself anytime with the "Remove me from PPBR" button on your card.
       </div>
       <button id="ob-create" class="btn primary big">Create my card</button>
       <p id="ob-error" class="error hidden"></p>

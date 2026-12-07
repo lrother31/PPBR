@@ -615,7 +615,7 @@ function wireEvents() {
         method: 'POST',
         body: {
           name: $('ob-name').value, officialDupr: $('ob-dupr').value,
-          duprId: $('ob-duprid').value, phone: $('ob-phone').value,
+          phone: $('ob-phone').value,
         },
       });
       me = data.player;
@@ -637,7 +637,7 @@ function wireEvents() {
     try {
       const data = await api('/api/players/reclaim', {
         method: 'POST',
-        body: { duprId: $('ob-reclaim-id').value, phone: $('ob-reclaim-phone').value },
+        body: { phone: $('ob-reclaim-phone').value },
       });
       me = data.player;
       store.meId = String(me.id);
