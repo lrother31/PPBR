@@ -65,6 +65,14 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('service worker serves', swRes.status === 200);
     const iconRes = await fetch(BASE + '/icon-192.png');
     check('install icon serves as PNG', iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/png'));
+    const cssRes = await fetch(BASE + '/styles.css');
+    const cssText = await cssRes.text();
+    check('stylesheet disables double-tap zoom on tap targets (score steppers stay flat)',
+      cssText.includes('touch-action: manipulation'));
+    const appJsRes = await fetch(BASE + '/app.js');
+    const appJsText = await appJsRes.text();
+    check('join landing moves the create card above Welcome back',
+      appJsText.includes('insertBefore(createCard, welcomeCard)'));
     check('onboarding leads with Welcome back, create card below it',
       homeHtml.indexOf('Welcome back') > -1 &&
       homeHtml.indexOf('Welcome back') < homeHtml.indexOf("Haven't created a player card yet?"));
