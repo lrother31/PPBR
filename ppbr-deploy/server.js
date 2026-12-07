@@ -81,10 +81,13 @@ app.get('/api/bootstrap', (req, res) => {
   res.json({ crews, playerCount });
 });
 
+const phoneDigits = (v) => String(v || '').replace(/\D/g, '').replace(/^1(\d{10})$/, '$1');
+
 app.post('/api/players', (req, res) => {
   const { name, officialDupr, duprId, phone } = req.body || {};
   if (!name || !String(name).trim()) return bad(res, 400, 'Please enter your name.');
   if (!validDupr(officialDupr)) return bad(res, 400, 'Please enter your official DUPR (a number like 3.85).');
+  if (phoneDigits(phone).length < 7) return bad(res, 400, 'Please enter your phone number — it is how you get your card back on any phone or browser.');
   const dupr = round3(Number(officialDupr));
   const ts = nowIso();
   const info = db.prepare(
@@ -94,6 +97,24 @@ app.post('/api/players', (req, res) => {
   db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, NULL, ?, NULL, ?, ?, ?)')
     .run(id, 'baseline', dupr, 'Starting baseline from official DUPR', ts);
   res.status(201).json({ player: publicPlayer(getPlayer(id)) });
+});
+
+/* Reclaim an existing card on a new phone/browser: match by DUPR ID and/or
+   phone number from the card. If both are given, both must match. */
+app.post('/api/players/reclaim', (req, res) => {
+  const { duprId, phone } = req.body || {};
+  const wantId = duprId ? String(duprId).trim().toUpperCase() : '';
+  const wantPhone = phoneDigits(phone);
+  if (!wantId && !wantPhone) return bad(res, 400, 'Enter your DUPR ID or the phone number on your card.');
+  const all = db.prepare('SELECT * FROM players').all();
+  const matches = all.filter(p => {
+    if (wantId && !(p.dupr_id && p.dupr_id.trim().toUpperCase() === wantId)) return false;
+    if (wantPhone && phoneDigits(p.phone) !== wantPhone) return false;
+    return true;
+  });
+  if (!matches.length) return bad(res, 404, 'No card found with that DUPR ID / phone number. Check it and try again — or create your card above.');
+  if (matches.length > 1) return bad(res, 409, 'That matches more than one card — ask Larry to sort it out.');
+  res.json({ player: publicPlayer(matches[0]) });
 });
 
 app.get('/api/players/:id', (req, res) => {

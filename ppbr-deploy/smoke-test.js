@@ -57,10 +57,26 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('GET / serves the app page', homePage.status === 200);
 
     // 3. Create a player (baseline = official DUPR)
-    const p1 = await req('POST', '/api/players', { name: 'Larry Rother', officialDupr: 4.03, duprId: 'PW29DG' });
+    const p1 = await req('POST', '/api/players', { name: 'Larry Rother', officialDupr: 4.03, duprId: 'PW29DG', phone: '480-824-8218' });
     check('create player returns 201', p1.status === 201);
     check('baseline PPBR equals official DUPR', p1.json.player.ppbr === 4.03);
     const larry = p1.json.player;
+
+    // 3b. Phone is required now (it's the card-reclaim key)
+    const noPhone = await req('POST', '/api/players', { name: 'No Phone', officialDupr: 3.5 });
+    check('create without phone rejected', noPhone.status === 400);
+
+    // 3c. Reclaim: by phone, by DUPR ID, both together, and unknown -> 404
+    const rc1 = await req('POST', '/api/players/reclaim', { phone: '(480) 824-8218' });
+    check('reclaim by phone finds Larry', rc1.status === 200 && rc1.json.player.id === larry.id);
+    const rc2 = await req('POST', '/api/players/reclaim', { duprId: 'pw29dg' });
+    check('reclaim by DUPR ID (any case) finds Larry', rc2.status === 200 && rc2.json.player.id === larry.id);
+    const rc3 = await req('POST', '/api/players/reclaim', { duprId: 'PW29DG', phone: '480-824-8218' });
+    check('reclaim with both keys finds Larry', rc3.status === 200 && rc3.json.player.id === larry.id);
+    const rc4 = await req('POST', '/api/players/reclaim', { duprId: 'PW29DG', phone: '480-555-0000' });
+    check('reclaim with mismatched phone rejected', rc4.status === 404);
+    const rc5 = await req('POST', '/api/players/reclaim', { phone: '480-555-9999' });
+    check('reclaim unknown phone -> 404', rc5.status === 404);
 
     // 4. Join crew with a LOWERCASE code — instant, no approval
     const join = await req('POST', '/api/crews/join', { playerId: larry.id, code: 'ocotillo-ppbr' });
