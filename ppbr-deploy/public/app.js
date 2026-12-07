@@ -386,7 +386,7 @@ function renderGherkins() {
   const days = (crewDetail && crewDetail.dailyGherkins) || [];
   const today = crewDetail && crewDetail.surgeToday;
   if (!days.length) {
-    main.innerHTML = '<p class="muted">No Gherkin yet — nobody\'s lost a game. The first tough day crowns the first Gherkin.</p>';
+    main.innerHTML = '<p class="muted">No L.I.M.P. Pickle yet — nobody\'s lost a game. The first tough day crowns the first one.</p>';
     recent.innerHTML = '';
     return;
   }
@@ -396,7 +396,7 @@ function renderGherkins() {
   const isToday = top.date === today;
   main.innerHTML = `
     <div class="surge-winner"><span class="surge-name">${whoHtml(top.playerId, top.name)}</span><span class="gherkin-count">${top.losses} loss${top.losses === 1 ? '' : 'es'}</span></div>
-    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)} • most losses takes it, biggest PPBR drop breaks ties${isToday ? '' : ' • today\'s Gherkin is still to be decided'}</p>`;
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${netTxt(top.net)}${isToday ? '' : ' • today\'s L.I.M.P. Pickle is still to be decided'}</p>`;
   recent.innerHTML = days.slice(1).map(d => `
     <div class="surge-row"><span>${dayLabel(d.date)}</span><span class="surge-row-name">${whoHtml(d.playerId, d.name)}</span><span class="gherkin-count" style="font-size:15px">${d.losses} loss${d.losses === 1 ? '' : 'es'}</span></div>`).join('');
 }
