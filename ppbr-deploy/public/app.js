@@ -92,6 +92,10 @@ function showOnboarding() {
     $('join-banner-text').textContent =
       `Create your player card below and you'll be added to the crew instantly — no approval needed. (${DISCLAIMER_SHORT})`;
     $('ob-code').value = pendingJoinCode;
+    // Invite-link arrivals are new players: put "create a card" ahead of "Welcome back".
+    const createCard = $('ob-create').closest('.card');
+    const welcomeCard = document.querySelector('.card.welcome');
+    if (createCard && welcomeCard) welcomeCard.parentNode.insertBefore(createCard, welcomeCard);
   }
 }
 

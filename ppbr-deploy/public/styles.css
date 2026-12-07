@@ -59,6 +59,10 @@ input[type="text"], input[type="number"], input[type="tel"], input[type="search"
 }
 input:focus { outline: none; border-color: var(--green); }
 
+/* Rapid taps (score steppers, player tiles, buttons) must not trigger the
+   browser's double-tap zoom — the page stays flat while entering a score. */
+button, .tile { touch-action: manipulation; }
+
 .disclaimer {
   background: #fff7d6; border: 2px solid var(--accent); border-radius: 10px;
   padding: 10px 12px; font-size: 14px; margin: 12px 0;
@@ -150,7 +154,11 @@ input:focus { outline: none; border-color: var(--green); }
 .step-btn {
   width: 52px; height: 52px; border-radius: 50%; border: none; background: var(--court); color: #fff;
   font-size: 28px; font-weight: 800; cursor: pointer; line-height: 1;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
 }
+/* Kill double-tap zoom on rapid taps (score steppers, tiles, buttons) so the
+   screen stays flat while entering scores. Pinch zoom still works. */
+button, .tile { touch-action: manipulation; }
 .score-num { font-size: 40px; font-weight: 800; min-width: 56px; }
 
 /* Crew */
