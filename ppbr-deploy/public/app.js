@@ -61,7 +61,13 @@ function avatarHtml(p, cls = '') {
   if (p.photo) return `<img class="${cls}" src="${p.photo}" alt="${p.firstName}">`;
   return `<div class="tile-initials ${cls}">${initials(p.name)}</div>`;
 }
-function currentCrew() { return myCrews[0] || null; }
+let selectedCrewId = Number(localStorage.getItem('ppbr_crew_id')) || null;
+function currentCrew() { return myCrews.find(c => c.id === selectedCrewId) || myCrews[0] || null; }
+async function selectCrew(id) {
+  selectedCrewId = id;
+  localStorage.setItem('ppbr_crew_id', String(id));
+  await refreshAll();
+}
 
 /* ================= INIT ================= */
 
@@ -485,12 +491,61 @@ function renderAwards() {
   }).join('');
 }
 
+function renderMyCrews() {
+  const list = $('my-crews-list');
+  if (!list) return;
+  if (!myCrews.length) {
+    list.innerHTML = '<p class="muted">You\'re not in any crews yet — start one below, or join with a code on the sign-up screen.</p>';
+    return;
+  }
+  const cur = currentCrew();
+  list.innerHTML = myCrews.map(c => `
+    <button class="crew-row${cur && c.id === cur.id ? ' selected' : ''}" data-crew-id="${c.id}">
+      <span class="crew-row-name">${c.kind === 'sesh' ? '⚡' : '👥'} ${c.name}</span>
+      <span class="muted small">${c.memberCount} player${c.memberCount === 1 ? '' : 's'}${c.createdBy === (me && me.id) ? ' • you started it' : ''}${c.endedAt ? ' • ended' : ''}${cur && c.id === cur.id ? ' • viewing' : ''}</span>
+    </button>`).join('');
+  list.querySelectorAll('.crew-row').forEach(b => b.addEventListener('click', () => selectCrew(Number(b.dataset.crewId))));
+}
+
+function renderSesh() {
+  const card = $('sesh-card');
+  if (!card) return;
+  const crew = currentCrew();
+  const sa = crewDetail && crewDetail.seshAwards;
+  if (!crew || !crewDetail || crewDetail.crew.kind !== 'sesh' || !sa) {
+    card.classList.add('hidden');
+    return;
+  }
+  card.classList.remove('hidden');
+  const ended = !!crewDetail.crew.endedAt;
+  $('sesh-sub').textContent = ended
+    ? `This sesh has ended — final breakdown from ${sa.games} game${sa.games === 1 ? '' : 's'}.`
+    : `${sa.games} game${sa.games === 1 ? '' : 's'} so far — the breakdown updates as you play. The player who started the sesh can end it to lock in the final breakdown.`;
+  if (!sa.games) {
+    $('sesh-awards').innerHTML = '<p class="muted">No games yet — log the first one and the breakdown starts taking shape.</p>';
+  } else {
+    const lines = [];
+    if (sa.pimp) lines.push(`<div class="award-line"><span class="award-tag">🏆 Pickle P.I.M.P.</span>${whoHtml(sa.pimp.playerId, sa.pimp.name)}<span class="surge-net-sm">+${fmt(sa.pimp.net)}</span></div>`);
+    if (sa.winner) lines.push(`<div class="award-line"><span class="award-tag">🏆 The Big Dill</span>${whoHtml(sa.winner.playerId, sa.winner.name)}<span class="muted small">${sa.winner.count} win${sa.winner.count === 1 ? '' : 's'}</span></div>`);
+    if (sa.limp) lines.push(`<div class="award-line"><span class="award-tag">🥒 L.I.M.P. Pickle</span>${whoHtml(sa.limp.playerId, sa.limp.name)}<span class="muted small">${sa.limp.count} loss${sa.limp.count === 1 ? '' : 'es'}</span></div>`);
+    if (sa.almost) lines.push(`<div class="award-line"><span class="award-tag">🥒 One Pickle Short</span>${whoHtml(sa.almost.playerId, sa.almost.name)}<span class="muted small">${sa.almost.count} close loss${sa.almost.count === 1 ? '' : 'es'}</span></div>`);
+    for (const pk of sa.pickles) {
+      lines.push(`<div class="award-line"><span class="award-tag">🥒 Pickled</span><span>${whoHtml(pk.a1, pk.a1Name)} &amp; ${whoHtml(pk.a2, pk.a2Name)} shut out ${whoHtml(pk.b1, pk.b1Name)} &amp; ${whoHtml(pk.b2, pk.b2Name)} ${pk.scoreA}–${pk.scoreB}</span></div>`);
+    }
+    $('sesh-awards').innerHTML = lines.join('');
+  }
+  const canEnd = !ended && crewDetail.crew.createdBy === (me && me.id);
+  $('btn-end-sesh').classList.toggle('hidden', !canEnd);
+}
+
 function renderCrew() {
+  renderMyCrews();
   const crew = currentCrew();
   if (!crew || !crewDetail) {
     $('invite-crew-name').textContent = 'a crew';
-    $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet. Enter the crew join code <strong>OCOTILLO-PPBR</strong> on the sign-up screen, or ask Larry for the invite link.</p>';
+    $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet. Start one above, or enter a crew join code on the sign-up screen.</p>';
     $('activity').innerHTML = '';
+    renderSesh();
     renderSurge();
     renderPickles();
     renderGherkins();
@@ -499,6 +554,7 @@ function renderCrew() {
     renderAwards();
     return;
   }
+  renderSesh();
   renderSurge();
   renderPickles();
   renderGherkins();
@@ -864,6 +920,34 @@ function wireEvents() {
       `Join my PPBR crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
       `PPBR is the unofficial pickup pickleball rating: games here never affect your official DUPR — your DUPR is only your starting number.`;
     shareText(text, url);
+  });
+
+  $('btn-create-crew').addEventListener('click', async () => {
+    const msg = $('create-crew-msg');
+    msg.textContent = '';
+    const kind = (document.querySelector('input[name="new-crew-kind"]:checked') || {}).value || 'crew';
+    try {
+      const data = await api('/api/crews', {
+        method: 'POST',
+        body: { playerId: me.id, name: $('new-crew-name').value, kind },
+      });
+      myCrews = data.crews;
+      $('new-crew-name').value = '';
+      await selectCrew(data.crew.id);
+      msg.textContent = kind === 'sesh'
+        ? `Sesh started — "${data.crew.name}" is live below. Share its join code (${data.crew.joinCode}) with your group and start logging.`
+        : `Crew created — "${data.crew.name}" is live below. Share its join code (${data.crew.joinCode}) to bring your group in.`;
+    } catch (e) { msg.textContent = e.message; }
+  });
+
+  $('btn-end-sesh').addEventListener('click', async () => {
+    const crew = currentCrew(); if (!crew) return;
+    if (!confirm(`End "${crew.name}"? The breakdown locks in as final and no more games can be logged in this sesh.`)) return;
+    const msg = $('sesh-msg');
+    try {
+      await api(`/api/crews/${crew.id}/end`, { method: 'POST', body: { playerId: me.id } });
+      await refreshAll();
+    } catch (e) { msg.textContent = e.message; }
   });
 
   // Photo: tap my avatar -> file picker -> adjust step -> save.

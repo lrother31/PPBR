@@ -209,6 +209,29 @@
 
   <!-- ======================= CREW ======================= -->
   <section id="view-crew" class="view hidden">
+    <div class="card" id="my-crews-card">
+      <h2>👥 My crews</h2>
+      <div id="my-crews-list"></div>
+      <div class="divider"></div>
+      <h3 style="margin:0 0 6px">Start a new crew or sesh</h3>
+      <div class="row gap" style="margin-bottom:8px">
+        <label class="kind-option"><input type="radio" name="new-crew-kind" value="crew" checked> 👥 Regular crew — a standing group</label>
+        <label class="kind-option"><input type="radio" name="new-crew-kind" value="sesh"> ⚡ Quick Pickle Sesh — one outing, then a final award breakdown</label>
+      </div>
+      <label>Crew name<input id="new-crew-name" type="text" placeholder="e.g. Tuesday Night Crew (a sesh can leave this blank)" maxlength="48"></label>
+      <button id="btn-create-crew" class="btn primary">Create</button>
+      <p id="create-crew-msg" class="muted small"></p>
+      <p class="muted small">Anyone with a player card can start one. You get a join code and QR to share — and your one PPBR follows you into every crew and sesh.</p>
+    </div>
+
+    <div class="card sesh-card hidden" id="sesh-card">
+      <h2>⚡ Sesh breakdown</h2>
+      <p class="muted small" style="margin-top:-6px" id="sesh-sub"></p>
+      <div id="sesh-awards"></div>
+      <button id="btn-end-sesh" class="btn hidden">End this sesh</button>
+      <p id="sesh-msg" class="muted small"></p>
+    </div>
+
     <div class="card surge-card">
       <h2>Today's Pickle P.I.M.P.</h2>
       <p class="muted small" style="margin-top:-6px">P.I.M.P. = Player's Improvement Measure in Points — the biggest one-day PPBR climb in the crew.</p>
