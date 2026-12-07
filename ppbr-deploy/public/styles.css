@@ -37,6 +37,13 @@ main { max-width: 560px; margin: 0 auto; padding: 10px 12px; }
 .card h3 { margin: 0 0 8px; font-size: 16px; }
 .card.welcome { border: 3px solid var(--green); background: #f2fbf5; }
 .card.welcome h1 { color: var(--green-dark); }
+.card.surge-card { border: 3px solid var(--accent); background: #fffdf2; }
+.surge-winner { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.surge-name { font-size: 24px; font-weight: 800; color: var(--ink); }
+.surge-net { font-size: 24px; font-weight: 800; color: var(--green); }
+.surge-row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid #eee3ae; font-size: 14px; }
+.surge-row-name { font-weight: 600; }
+.surge-net-sm { font-weight: 700; color: var(--green); }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }

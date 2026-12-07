@@ -348,14 +348,36 @@ function renderLog() {
 
 function joinUrl(code) { return `${location.origin}/join/${code}`; }
 
+function renderSurge() {
+  const main = $('surge-main'), recent = $('surge-recent');
+  if (!main || !recent) return;
+  const movers = (crewDetail && crewDetail.dailyMovers) || [];
+  const today = crewDetail && crewDetail.surgeToday;
+  if (!movers.length) {
+    main.innerHTML = '<p class="muted">No Surge winner yet — the first day of logged games crowns the first one. Biggest one-day PPBR climb takes it.</p>';
+    recent.innerHTML = '';
+    return;
+  }
+  const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const top = movers[0];
+  const isToday = top.date === today;
+  main.innerHTML = `
+    <div class="surge-winner"><span class="surge-name">${top.name}</span><span class="surge-net">+${fmt(top.net)}</span></div>
+    <p class="muted small">${isToday ? 'Today' : dayLabel(top.date)} • ${top.games} game${top.games === 1 ? '' : 's'} played${isToday ? '' : ' • today\'s Surge is still up for grabs'}</p>`;
+  recent.innerHTML = movers.slice(1).map(m => `
+    <div class="surge-row"><span>${dayLabel(m.date)}</span><span class="surge-row-name">${m.name}</span><span class="surge-net-sm">+${fmt(m.net)}</span></div>`).join('');
+}
+
 function renderCrew() {
   const crew = currentCrew();
   if (!crew || !crewDetail) {
     $('invite-crew-name').textContent = 'a crew';
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet. Enter the crew join code <strong>OCOTILLO-PPBR</strong> on the sign-up screen, or ask Larry for the invite link.</p>';
     $('activity').innerHTML = '';
+    renderSurge();
     return;
   }
+  renderSurge();
   $('invite-crew-name').textContent = crew.name;
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
