@@ -371,25 +371,50 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const boot2 = await req('GET', '/api/bootstrap');
     check('active player count drops to 4 after removal', boot2.json.playerCount === 4);
 
-    // 12. DUPR 0.5 rule (Nov 2026 update): team averages 0.5+ apart, higher-rated
-    // team wins -> all four ratings stay exactly where they were.
+    // 12. Pickup formula (Dec 8, 2026): win-first blend on a DUPR-mirror base.
+    // A win never lowers a rating, a loss never raises one; mismatched games
+    // taper instead of freezing (no more DUPR 0.5 rule); upsets count in full.
     const mk = (id, ppbr) => ({ id, ppbr, games_played: 20 });
-    const flat = computeDeltas(
+    const favClose = computeDeltas(
+      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.7), b2: mk('b2', 3.7) }, 11, 9);
+    check('pickup formula: favorite winning 11-9 GAINS rating (old math took it away)',
+      favClose.a1 > 0 && favClose.a2 > 0, JSON.stringify(favClose));
+    check('pickup formula: losing that game COSTS rating (never pays)',
+      favClose.b1 < 0 && favClose.b2 < 0, JSON.stringify(favClose));
+    const favFar = computeDeltas(
       { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.3), b2: mk('b2', 3.3) }, 11, 9);
-    check('0.5 rule: 4.0/4.0 beating 3.3/3.3 11-9 moves nobody',
-      Object.values(flat).every(d => d === 0), JSON.stringify(flat));
-    const flatBlowout = computeDeltas(
-      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.3), b2: mk('b2', 3.3) }, 11, 0);
-    check('0.5 rule: same matchup 11-0 also moves nobody',
-      Object.values(flatBlowout).every(d => d === 0));
+    check('pickup formula: 0.7-gap favorite win still counts (no freeze) but tapers below the 0.3-gap win',
+      favFar.a1 > 0 && favFar.a1 < favClose.a1, JSON.stringify(favFar));
     const upset = computeDeltas(
       { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.3), b2: mk('b2', 3.3) }, 9, 11);
-    check('0.5 rule: upset still counts — underdogs up, favorites down',
-      upset.b1 > 0 && upset.b2 > 0 && upset.a1 < 0 && upset.a2 < 0, JSON.stringify(upset));
-    const close = computeDeltas(
-      { a1: mk('a1', 4.0), a2: mk('a2', 4.0), b1: mk('b1', 3.7), b2: mk('b2', 3.7) }, 11, 8);
-    check('within 0.5: usual performance-vs-expectation math still applies',
-      close.a1 !== 0 && close.b1 !== 0, JSON.stringify(close));
+    check('pickup formula: upset counts in full — underdogs gain more than the tapered favorite win',
+      upset.b1 > favFar.a1 && upset.a1 < 0, JSON.stringify(upset));
+    const evenBlowout = computeDeltas(
+      { a1: mk('a1', 3.8), a2: mk('a2', 3.8), b1: mk('b1', 3.8), b2: mk('b2', 3.8) }, 11, 0);
+    const evenClose = computeDeltas(
+      { a1: mk('a1', 3.8), a2: mk('a2', 3.8), b1: mk('b1', 3.8), b2: mk('b2', 3.8) }, 11, 9);
+    check('pickup formula: at even ratings a blowout still pays more than a squeaker',
+      evenBlowout.a1 > evenClose.a1 && evenClose.a1 > 0, JSON.stringify(evenBlowout));
+
+    // 12b. Recompute endpoint: gated by the caller's own phone; running it
+    // under the current engine must reproduce every roster PPI exactly
+    // (the chain includes games, a veto, an un-veto and a removal by now).
+    const badRecompute = await req('POST', '/api/admin/recompute', { playerId: larry.id, phone: '480-555-0000' });
+    check('recompute rejects a wrong phone number', badRecompute.status === 403);
+    const rosterBefore = (await req('GET', `/api/crews/${crewId}`)).json.roster;
+    const recompute = await req('POST', '/api/admin/recompute', { playerId: larry.id, phone: '480-824-8218' });
+    check('recompute runs for the card owner', recompute.status === 200 && recompute.json.ok === true,
+      JSON.stringify(recompute.json).slice(0, 200));
+    const rosterAfter = (await req('GET', `/api/crews/${crewId}`)).json.roster;
+    let recomputeStable = rosterBefore.length === rosterAfter.length;
+    for (const before of rosterBefore) {
+      const after = rosterAfter.find(r => r.id === before.id);
+      if (!after || Math.abs(after.ppbr - before.ppbr) > 0.002 || after.gamesPlayed !== before.gamesPlayed) recomputeStable = false;
+    }
+    check('recompute under the same engine reproduces every PPI and game count', recomputeStable);
+    const homeHtml2 = await (await fetch(BASE + '/')).text();
+    check('home page carries the PPI vs DUPR explainer',
+      homeHtml2.includes('How is PPI different from DUPR?') && homeHtml2.includes('purpose-built for pickup'));
 
     // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
     // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;

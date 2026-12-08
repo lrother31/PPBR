@@ -270,6 +270,113 @@ app.post('/api/players/:id/rebaseline', (req, res) => {
   res.json({ player: publicPlayer(getPlayer(p.id)) });
 });
 
+/* ---------------- rating recompute (admin) ---------------- */
+
+/* Rebuild every player's PPI from their recorded history under the CURRENT
+   engine: walk all rating_history rows in order, recomputing each game's
+   deltas from the running ratings (exactly what the game endpoint would
+   produce today), rewriting game_moves, the history chain, and each
+   player's ppbr/games_played. Used when the formula itself changes, so one
+   system applies to every game ever logged. Gated by the caller's own
+   phone number — the same credential that reclaims a card. Idempotent:
+   running it under an unchanged engine reproduces the current values. */
+app.post('/api/admin/recompute', (req, res) => {
+  const { playerId, phone } = req.body || {};
+  const caller = getPlayer(Number(playerId));
+  if (!caller || caller.removed_at) return bad(res, 404, 'Player not found.');
+  const digits = (s) => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (!caller.phone || digits(caller.phone) !== digits(phone)) {
+    return bad(res, 403, 'Phone number does not match that player card.');
+  }
+  const players = db.prepare('SELECT * FROM players').all();
+  const byId = new Map(players.map(p => [p.id, p]));
+  const games = new Map(db.prepare('SELECT * FROM games').all().map(g => [g.id, g]));
+  const history = db.prepare('SELECT * FROM rating_history ORDER BY id ASC').all();
+  const current = new Map();   // player_id -> running ppbr
+  const played = new Map();    // player_id -> running counted games (experience ramp)
+  const gameDeltas = new Map(); // game_id -> { playerId: delta }
+  // Which (game, event, player) rows actually exist. A self-removed player's
+  // rows are deleted, so their running state must be advanced silently by
+  // the other players' rows for the same game events.
+  const rowKeys = new Set(history.map(h => `${h.game_id}|${h.type}|${h.player_id}`));
+  const shadowDone = new Set(); // silent state moves already applied for row-less players
+  const ratingOf = (id) => current.get(id) ?? byId.get(id)?.baseline_ppbr ?? 3.5;
+  const changed = [];
+  tx(() => {
+    for (const p of players) { current.set(p.id, null); played.set(p.id, 0); }
+    const setRow = (h, before, after) =>
+      db.prepare('UPDATE rating_history SET ppbr_before = ?, ppbr_after = ? WHERE id = ?').run(before, after, h.id);
+    for (const h of history) {
+      const pid = h.player_id;
+      if (h.type === 'baseline' || h.type === 'rebaseline') {
+        const before = current.get(pid);
+        current.set(pid, h.ppbr_after);
+        if (h.type === 'rebaseline') setRow(h, before, h.ppbr_after);
+        continue;
+      }
+      const g = games.get(h.game_id);
+      if (!g) continue;
+      if (!gameDeltas.has(g.id)) {
+        const stub = (id) => ({ id, ppbr: ratingOf(id), games_played: played.get(id) || 0 });
+        const raw = computeDeltas(
+          { a1: stub(g.a1), a2: stub(g.a2), b1: stub(g.b1), b2: stub(g.b2) }, g.score_a, g.score_b);
+        const dmap = { applied: {} };
+        for (const id of [g.a1, g.a2, g.b1, g.b2]) {
+          dmap[id] = round3(raw[id]);
+          const before = ratingOf(id);
+          dmap.applied[id] = { before, after: round3(before + dmap[id]) };
+          current.set(id, dmap.applied[id].after);
+          played.set(id, (played.get(id) || 0) + 1);
+          db.prepare('INSERT INTO game_moves (game_id, player_id, delta) VALUES (?, ?, ?) ' +
+            'ON CONFLICT(game_id, player_id) DO UPDATE SET delta = excluded.delta').run(g.id, id, dmap[id]);
+        }
+        gameDeltas.set(g.id, dmap);
+      }
+      const d = gameDeltas.get(g.id)[pid];
+      if (d === undefined) continue;
+      let before, after;
+      if (h.type === 'game') {
+        // The game's application was captured when its deltas were computed
+        // (all four players advance together, even a player whose own
+        // history row was later deleted by a self-removal).
+        const applied = gameDeltas.get(g.id).applied[pid];
+        before = applied.before; after = applied.after;
+      } else if (h.type === 'veto_reversal' || h.type === 'veto_restore') {
+        const sign = h.type === 'veto_reversal' ? -1 : 1;
+        before = ratingOf(pid); after = round3(before + sign * d);
+        played.set(pid, sign < 0 ? Math.max(0, (played.get(pid) || 0) - 1) : (played.get(pid) || 0) + 1);
+        current.set(pid, after);
+        // Participants whose own row for this event was deleted (self-
+        // removal) still need their shadow state moved, or later games
+        // involving them would be priced off a stale rating. Exactly once
+        // per event — the surviving players each have their own row, and
+        // this branch runs for every one of them.
+        for (const otherId of [g.a1, g.a2, g.b1, g.b2]) {
+          if (otherId === pid || rowKeys.has(`${g.id}|${h.type}|${otherId}`)) continue;
+          const skey = `${g.id}|${h.type}|${otherId}`;
+          if (shadowDone.has(skey)) continue;
+          shadowDone.add(skey);
+          const od = gameDeltas.get(g.id)[otherId];
+          if (od === undefined) continue;
+          current.set(otherId, round3(ratingOf(otherId) + sign * od));
+          played.set(otherId, sign < 0 ? Math.max(0, (played.get(otherId) || 0) - 1) : (played.get(otherId) || 0) + 1);
+        }
+      } else continue;
+      setRow(h, before, after);
+    }
+    for (const p of players) {
+      if (p.removed_at) continue;
+      const finalPpbr = current.get(p.id);
+      if (finalPpbr === null || finalPpbr === undefined) continue;
+      const n = db.prepare("SELECT COUNT(*) AS n FROM games WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)")
+        .get(p.id, p.id, p.id, p.id).n;
+      db.prepare('UPDATE players SET ppbr = ?, games_played = ? WHERE id = ?').run(finalPpbr, n, p.id);
+      if (Math.abs(finalPpbr - p.ppbr) > 0.0005) changed.push({ id: p.id, name: p.name, from: p.ppbr, to: finalPpbr });
+    }
+  });
+  res.json({ ok: true, gamesRecomputed: gameDeltas.size, playersChanged: changed.length, changed });
+});
+
 /* ---------------- crew join / roster ---------------- */
 
 /* A player's crews, with kind (crew | sesh), creator and member count —
