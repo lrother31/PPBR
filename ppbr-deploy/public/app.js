@@ -166,6 +166,13 @@ function timeLeft(iso) {
   return `${h}h ${m}m left to veto`;
 }
 
+function undoLeft(iso) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return '';
+  const h = Math.floor(ms / 3600000), m = Math.round((ms % 3600000) / 60000);
+  return ` • you have ${h}h ${m}m left to undo this veto`;
+}
+
 function renderGames() {
   const wrap = $('my-games');
   if (!myGames.length) {
@@ -183,12 +190,19 @@ function renderGames() {
       <div class="game-teams">${g.teamA.join(' & ')} <span class="muted">vs</span> ${g.teamB.join(' & ')} — ${g.scoreA}–${g.scoreB}
         <span class="badge ${g.status}">${g.status === 'counted' ? 'Counts' : 'Voided'}</span></div>
       <div class="game-meta">${new Date(g.createdAt).toLocaleString()}${delta}
-        ${g.status === 'voided' ? ` • Voided by ${g.voidedByName || 'a player'} — ratings reversed` : ` • ${timeLeft(g.vetoExpiresAt)}`}</div>`;
+        ${g.status === 'voided' ? ` • Voided by ${g.voidedByName || 'a player'} — ratings reversed${g.canUnveto ? undoLeft(g.unvetoExpiresAt) : ''}` : ` • ${timeLeft(g.vetoExpiresAt)}`}</div>`;
     if (g.canVeto) {
       const b = document.createElement('button');
       b.className = 'btn veto-btn';
       b.textContent = "Don't count this game (veto)";
       b.onclick = () => vetoGame(g.id);
+      div.appendChild(b);
+    }
+    if (g.canUnveto) {
+      const b = document.createElement('button');
+      b.className = 'btn';
+      b.textContent = '↩ Undo my veto';
+      b.onclick = () => unvetoGame(g.id);
       div.appendChild(b);
     }
     wrap.appendChild(div);
@@ -200,6 +214,15 @@ async function vetoGame(gameId) {
   try {
     await api(`/api/games/${gameId}/veto`, { method: 'POST', body: { playerId: me.id } });
     toast('Game voided — ratings reversed for all four players.');
+    await refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function unvetoGame(gameId) {
+  if (!confirm("Undo your veto? The game will count again and the rating changes will be restored for all four players.")) return;
+  try {
+    await api(`/api/games/${gameId}/unveto`, { method: 'POST', body: { playerId: me.id } });
+    toast('Veto undone — the game counts again.');
     await refreshAll();
   } catch (e) { toast(e.message); }
 }
