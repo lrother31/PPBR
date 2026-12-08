@@ -433,6 +433,26 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const homeMoversAfter = (await req('GET', `/api/crews/${crewId}`)).json.dailyMovers.length;
     check('crews: home crew Surge unchanged by the new-crew check', homeMoversAfter === homeMoversBefore,
       `before=${homeMoversBefore} after=${homeMoversAfter}`);
+    // Member picker: search your other crews by name, tap to add.
+    const freshId = ccFresh.json.crew.id;
+    const firstLetter = adds[0].name.trim()[0];
+    const search = await req('GET', `/api/players/search?by=${larry.id}&q=${encodeURIComponent(firstLetter)}`);
+    check('member search: first letter already returns matches from your crews',
+      search.status === 200 && (search.json.results || []).some(p => p.id === adds[0].id),
+      JSON.stringify(search.json).slice(0, 200));
+    const searchNone = await req('GET', `/api/players/search?by=${larry.id}&q=Zzzzz`);
+    check('member search: no match returns an empty list',
+      searchNone.status === 200 && (searchNone.json.results || []).length === 0, JSON.stringify(searchNone.json).slice(0, 120));
+    const addMem = await req('POST', `/api/crews/${freshId}/add-member`, { playerId: larry.id, memberId: adds[0].id });
+    const freshRoster = (await req('GET', `/api/crews/${freshId}`)).json.roster;
+    check('add-member: an existing player joins the new crew with no phone step',
+      addMem.status === 201 && freshRoster.some(p => p.id === adds[0].id), JSON.stringify(addMem.json).slice(0, 200));
+    const addAgain = await req('POST', `/api/crews/${freshId}/add-member`, { playerId: larry.id, memberId: adds[0].id });
+    check('add-member: adding twice is a friendly no-op',
+      addAgain.status === 200 && addAgain.json.alreadyMember === true, JSON.stringify(addAgain.json).slice(0, 160));
+    const addStranger = await req('POST', `/api/crews/${freshId}/add-member`, { playerId: fourth.id, memberId: adds[1].id });
+    check('add-member: a non-member of the crew cannot add people to it',
+      addStranger.status === 403, JSON.stringify(addStranger.json).slice(0, 160));
     const cc2 = await req('POST', '/api/crews', { playerId: adds[0].id, name: '', kind: 'sesh' });
     check('sesh: blank name auto-names a Quick Pickle Sesh',
       cc2.status === 201 && /Quick Pickle Sesh/.test(cc2.json.crew.name), JSON.stringify(cc2.json).slice(0, 200));

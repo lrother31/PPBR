@@ -208,6 +208,30 @@ app.delete('/api/players/:id', (req, res) => {
   res.json({ removed: true });
 });
 
+/* Name search across the requester's own crews — powers the "Add from your
+   other crews" picker. Prefix matches (first or last name) rank first, then
+   substring matches. Only players who share a crew with the requester are
+   visible, matching the app's crew-only visibility rule. */
+app.get('/api/players/search', (req, res) => {
+  const meP = getPlayer(Number(req.query.by));
+  if (!meP || meP.removed_at) return bad(res, 404, 'Player not found.');
+  const q = String(req.query.q || '').trim().toLowerCase();
+  if (q.length < 1) return res.json({ results: [] });
+  const rows = db.prepare(`
+    SELECT DISTINCT p.* FROM players p
+    JOIN crew_members m ON m.player_id = p.id
+    WHERE m.crew_id IN (SELECT crew_id FROM crew_members WHERE player_id = ?)
+      AND p.removed_at IS NULL
+    ORDER BY p.name ASC`).all(meP.id);
+  const starts = [], contains = [];
+  for (const p of rows) {
+    const name = p.name.toLowerCase();
+    if (name.startsWith(q) || name.split(/\s+/).some(w => w.startsWith(q))) starts.push(p);
+    else if (name.includes(q)) contains.push(p);
+  }
+  res.json({ results: [...starts, ...contains].slice(0, 8).map(publicPlayer) });
+});
+
 app.get('/api/players/:id', (req, res) => {
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
@@ -611,6 +635,34 @@ app.post('/api/crews/:id/quickadd', (req, res) => {
     return pid;
   });
   res.status(201).json({ player: publicPlayer(getPlayer(id)), existing: false });
+});
+
+/* Add an EXISTING player (found via the name search) to a crew. The adder
+   must belong to the target crew, and the added player must share a crew
+   with the adder — nobody can pull in strangers. No phone needed: they
+   already have a card. */
+app.post('/api/crews/:id/add-member', (req, res) => {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return bad(res, 404, 'Crew not found.');
+  if (crew.ended_at) return bad(res, 400, 'This sesh has ended — no new members can be added.');
+  const { playerId, memberId } = req.body || {};
+  const adder = getPlayer(Number(playerId));
+  if (!adder || adder.removed_at) return bad(res, 404, 'Player not found.');
+  const member = getPlayer(Number(memberId));
+  if (!member || member.removed_at) return bad(res, 404, 'That player no longer has a card.');
+  const adderIn = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, adder.id);
+  if (!adderIn) return bad(res, 403, 'You are not a member of this crew.');
+  const existing = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, member.id);
+  if (existing) return res.json({ player: publicPlayer(member), alreadyMember: true });
+  const shares = db.prepare(`
+    SELECT 1 FROM crew_members a JOIN crew_members b ON a.crew_id = b.crew_id
+    WHERE a.player_id = ? AND b.player_id = ? LIMIT 1`).get(adder.id, member.id);
+  if (!shares) return bad(res, 403, 'You can only add players from crews you share.');
+  const ts = nowIso();
+  db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, member.id, ts);
+  db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(crew.id, member.id, 'join', `${member.name} was added to ${crew.name} by ${adder.name}`, ts);
+  res.status(201).json({ player: publicPlayer(member), alreadyMember: false });
 });
 
 /* ---------------- check-in ---------------- */
