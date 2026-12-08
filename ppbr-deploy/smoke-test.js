@@ -121,17 +121,32 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     // 5. Quick-add three more players courtside
     const crewId = join.json.crew.id;
     const adds = [];
-    for (const [name, dupr] of [['Test Player One', 3.42], ['Test Player Two', 3.87], ['Test Player Three', 4.21]]) {
-      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: dupr });
+    for (const [name, dupr, phone] of [['Test Player One', 3.42, '480-555-0101'], ['Test Player Two', 3.87, '480-555-0102'], ['Test Player Three', 4.21, '480-555-0103']]) {
+      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: dupr, phone });
       check(`quick-add ${name}`, r.status === 201 && r.json.existing === false);
       adds.push(r.json.player);
     }
     // duplicate prevention (case-insensitive)
-    const dupAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'test player one', officialDupr: 3.42 });
+    const dupAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'test player one', officialDupr: 3.42, phone: '480-555-0142' });
     check('duplicate quick-add returns existing player', dupAdd.json.existing === true && dupAdd.json.player.id === adds[0].id);
     const crewAfter = await req('GET', `/api/crews/${crewId}`);
     check('roster has exactly 4 players', crewDetailCount(crewAfter) === 4);
     function crewDetailCount(r) { return r.json.roster.length; }
+
+    // Quick-add now carries a phone: required, reclaimable, and it finds an
+    // existing card instead of duplicating it (Dec 8, 2026).
+    const noPhoneAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'No Phone Nora', officialDupr: 3.5 });
+    check('quick-add without a phone is rejected', noPhoneAdd.status === 400);
+    const reclaimQuick = await req('POST', '/api/players/reclaim', { phone: '4805550102' });
+    check('a quick-added card can be reclaimed from Welcome back by phone',
+      reclaimQuick.status === 200 && reclaimQuick.json.player.id === adds[1].id);
+    const solo = await req('POST', '/api/players', { name: 'Solo Cardholder', officialDupr: 3.9, phone: '480-555-0150' });
+    check('solo card created outside the crew', solo.status === 201);
+    const matchAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'Solo Cardholder', officialDupr: 3.9, phone: '(480) 555-0150' });
+    check('quick-add with a known phone finds the existing card instead of duplicating it',
+      matchAdd.status === 200 && matchAdd.json.matchedByPhone === true && matchAdd.json.player.id === solo.json.player.id);
+    const crewAfterMatch = await req('GET', `/api/crews/${crewId}`);
+    check('the matched card joined the crew (roster 5)', crewDetailCount(crewAfterMatch) === 5);
 
     // 6. Tie score rejected before submit
     const tie = await req('POST', '/api/games', {
@@ -354,7 +369,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const rosterAfterRm = await req('GET', `/api/crews/${crewId}`);
     check('removed player is off the roster', !rosterAfterRm.json.roster.some(r => r.id === adds[2].id));
     const boot2 = await req('GET', '/api/bootstrap');
-    check('active player count drops to 3 after removal', boot2.json.playerCount === 3);
+    check('active player count drops to 4 after removal', boot2.json.playerCount === 4);
 
     // 12. DUPR 0.5 rule (Nov 2026 update): team averages 0.5+ apart, higher-rated
     // team wins -> all four ratings stay exactly where they were.
@@ -379,7 +394,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
     // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;
     // ending a sesh (creator only) locks its breakdown and blocks logging.
-    const q4 = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'Test Player Four', officialDupr: 3.5 });
+    const q4 = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'Test Player Four', officialDupr: 3.5, phone: '480-555-0104' });
     check('crews: fourth active player quick-added for crew tests', q4.status === 201 && !!q4.json.player);
     const fourth = q4.json.player;
     const cc1 = await req('POST', '/api/crews', { playerId: larry.id, name: 'Tuesday Night Crew', kind: 'crew' });
@@ -449,8 +464,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     // (win %), then by the most recent game together.
     const bpNames = ['Partner Subject', 'Partner Alpha', 'Partner Bravo', 'Partner Opp One', 'Partner Opp Two'];
     const bpP = [];
-    for (const name of bpNames) {
-      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: 3.5 });
+    for (const [i, name] of bpNames.entries()) {
+      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: 3.5, phone: `480-555-021${i}` });
       bpP.push(r.json.player);
     }
     const [bS, bA, bB, bO1, bO2] = bpP;

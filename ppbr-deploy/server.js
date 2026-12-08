@@ -559,25 +559,47 @@ app.get('/api/crews/:id', (req, res) => {
   res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
 });
 
-// Courtside quick-add: create a brand-new player AND put them in this crew.
-// Duplicate prevention: same name (case-insensitive) already in the crew -> return them instead.
+// Courtside quick-add: put a player in this crew, WITH their phone number on
+// the card so Welcome back can reclaim it later (no more phoneless duplicates).
+// Duplicate prevention, in order:
+//  1. the phone number already has a card anywhere -> use THAT card, crew it up;
+//  2. same name (case-insensitive) already in the crew -> reuse that card and
+//     attach the number if the card doesn't have one yet;
+//  3. otherwise create a brand-new card carrying the phone.
 app.post('/api/crews/:id/quickadd', (req, res) => {
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
   if (!crew) return bad(res, 404, 'Crew not found.');
-  const { name, officialDupr } = req.body || {};
+  const { name, officialDupr, phone } = req.body || {};
   if (!name || !String(name).trim()) return bad(res, 400, 'Enter the player\'s name.');
   if (!validDupr(officialDupr)) return bad(res, 400, 'Enter their official DUPR (a number like 3.85).');
+  if (phoneDigits(phone).length < 7) return bad(res, 400, 'Enter their phone number — it\'s how they\'ll get into their card from Welcome back, and it stops duplicate cards.');
   const clean = String(name).trim();
+  const wantDigits = phoneDigits(phone);
+  const byPhone = db.prepare('SELECT * FROM players WHERE phone IS NOT NULL').all()
+    .find(p => phoneDigits(p.phone) === wantDigits);
+  if (byPhone) {
+    const member = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, byPhone.id);
+    if (!member) {
+      const ts = nowIso();
+      db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, byPhone.id, ts);
+      db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(crew.id, byPhone.id, 'join', `${byPhone.name} was added to ${crew.name}`, ts);
+    }
+    return res.json({ player: publicPlayer(getPlayer(byPhone.id)), existing: true, matchedByPhone: true });
+  }
   const dup = db.prepare(`
     SELECT p.* FROM players p JOIN crew_members m ON m.player_id = p.id
     WHERE m.crew_id = ? AND LOWER(p.name) = LOWER(?)`).get(crew.id, clean);
-  if (dup) return res.json({ player: publicPlayer(dup), existing: true });
+  if (dup) {
+    if (!dup.phone) db.prepare('UPDATE players SET phone = ? WHERE id = ?').run(String(phone).trim(), dup.id);
+    return res.json({ player: publicPlayer(getPlayer(dup.id)), existing: true });
+  }
   const dupr = round3(Number(officialDupr));
   const ts = nowIso();
   const id = tx(() => {
     const info = db.prepare(
-      'INSERT INTO players (name, official_dupr, ppbr, baseline_ppbr, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(clean, dupr, dupr, dupr, ts);
+      'INSERT INTO players (name, official_dupr, phone, ppbr, baseline_ppbr, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(clean, dupr, String(phone).trim(), dupr, dupr, ts);
     const pid = Number(info.lastInsertRowid);
     db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, NULL, ?, NULL, ?, ?, ?)')
       .run(pid, 'baseline', dupr, 'Starting baseline from official DUPR (added courtside)', ts);
