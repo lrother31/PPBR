@@ -46,25 +46,51 @@ function trendFor(player, days) {
   return round3(player.ppbr - then);
 }
 
-/* Lifetime stats from counted games only (voided games never count):
-   record, win %, and point differential across every crew — one PPBR,
-   one stat line. */
+/* Lifetime stats from counted games only (voided games never count),
+   across every crew — one PPBR, one stat line: record, win %, point
+   differential, current streak, pickles dealt/eaten, best partner. */
 function statsFor(playerId) {
-  const row = db.prepare(`
-    SELECT COUNT(*) AS games,
-      COALESCE(SUM(CASE WHEN ((a1 = ? OR a2 = ?) AND score_a > score_b)
-                          OR ((b1 = ? OR b2 = ?) AND score_b > score_a) THEN 1 ELSE 0 END), 0) AS wins,
-      COALESCE(SUM(CASE WHEN a1 = ? OR a2 = ? THEN score_a ELSE score_b END), 0) AS pts_for,
-      COALESCE(SUM(CASE WHEN a1 = ? OR a2 = ? THEN score_b ELSE score_a END), 0) AS pts_against
-    FROM games
-    WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)
-  `).get(playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId);
-  const games = row.games || 0, wins = row.wins || 0;
+  const games = db.prepare(
+    "SELECT id, a1, a2, b1, b2, score_a, score_b FROM games WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?) ORDER BY id ASC"
+  ).all(playerId, playerId, playerId, playerId);
+  let wins = 0, ptsFor = 0, ptsAgainst = 0, picklesDealt = 0, picklesEaten = 0;
+  const results = [];
+  const partners = new Map();
+  for (const g of games) {
+    const onA = g.a1 === playerId || g.a2 === playerId;
+    const mine = onA ? g.score_a : g.score_b;
+    const theirs = onA ? g.score_b : g.score_a;
+    const won = mine > theirs;
+    if (won) wins++;
+    ptsFor += mine; ptsAgainst += theirs;
+    if (theirs === 0) picklesDealt++;
+    if (mine === 0) picklesEaten++;
+    results.push(won ? 'W' : 'L');
+    const partnerId = g.a1 === playerId ? g.a2 : g.a2 === playerId ? g.a1 : g.b1 === playerId ? g.b2 : g.b1;
+    const rec = partners.get(partnerId) || { games: 0, wins: 0 };
+    rec.games++; if (won) rec.wins++;
+    partners.set(partnerId, rec);
+  }
+  let streak = null;
+  if (results.length) {
+    const last = results[results.length - 1];
+    let n = 0;
+    for (let i = results.length - 1; i >= 0 && results[i] === last; i--) n++;
+    streak = { type: last, count: n };
+  }
+  let bestPartner = null;
+  for (const [pid, rec] of partners) {
+    if (!bestPartner || rec.wins > bestPartner.wins || (rec.wins === bestPartner.wins && rec.games > bestPartner.games)) {
+      const prow = db.prepare('SELECT name FROM players WHERE id = ?').get(pid);
+      bestPartner = { name: prow ? prow.name : 'Player', wins: rec.wins, games: rec.games };
+    }
+  }
+  const total = games.length;
   return {
-    games, wins, losses: games - wins,
-    winPct: games ? round3(wins / games) : 0,
-    pointsFor: row.pts_for || 0, pointsAgainst: row.pts_against || 0,
-    pointDiff: (row.pts_for || 0) - (row.pts_against || 0),
+    games: total, wins, losses: total - wins,
+    winPct: total ? round3(wins / total) : 0,
+    pointsFor: ptsFor, pointsAgainst: ptsAgainst, pointDiff: ptsFor - ptsAgainst,
+    streak, picklesDealt, picklesEaten, bestPartner,
   };
 }
 

@@ -163,6 +163,12 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const stL = (await req('GET', `/api/players/${adds[0].id}`)).json.player.stats;
     check('stats: loser is 0–1, 0%, −4 diff, 7–11 points',
       !!stL && stL.wins === 0 && stL.losses === 1 && stL.winPct === 0 && stL.pointDiff === -4 && stL.pointsFor === 7 && stL.pointsAgainst === 11);
+    check('stats: streaks after one game (W1 / L1)',
+      !!stW.streak && stW.streak.type === 'W' && stW.streak.count === 1 &&
+      !!stL.streak && stL.streak.type === 'L' && stL.streak.count === 1);
+    check('stats: no pickles yet, best partner is the game partner with 1 win',
+      stW.picklesDealt === 0 && stW.picklesEaten === 0 &&
+      !!stW.bestPartner && stW.bestPartner.name === adds[1].name && stW.bestPartner.wins === 1 && stW.bestPartner.games === 1);
 
     // history rows exist
     const hist = await req('GET', `/api/players/${larry.id}/history`);
@@ -240,6 +246,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       scoreMine: 11, scoreOpp: 0,
     });
     check('pickle game logged', pickleGame.status === 201);
+    const stPk = (await req('GET', `/api/players/${larry.id}`)).json.player.stats;
+    const stPkL = (await req('GET', `/api/players/${adds[0].id}`)).json.player.stats;
+    check('stats: shutout counts as a pickle dealt for the winner, eaten for the loser',
+      stPk.picklesDealt === 1 && stPkL.picklesEaten === 1);
     const pk1 = await req('GET', `/api/crews/${crewId}`);
     const todayPickles = (pk1.json.dailyPickles || []).find(d => d.date === pk1.json.surgeToday);
     check('pickle: shutout appears on the board', !!todayPickles && todayPickles.games.length === 1 && todayPickles.games[0].score === '11–0');
