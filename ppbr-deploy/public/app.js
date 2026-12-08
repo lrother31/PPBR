@@ -1,5 +1,5 @@
 'use strict';
-/* PPBR standalone — mobile web client. Vanilla JS, talks to /api on same origin. */
+/* PPI standalone — mobile web client. Vanilla JS, talks to /api on same origin. */
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -28,7 +28,7 @@ function updateInstallBtn() {
   if (b) b.classList.toggle('hidden', isStandalone());
 }
 
-const DISCLAIMER_SHORT = 'PPBR is unofficial — games logged here never affect your official DUPR.';
+const DISCLAIMER_SHORT = 'PPI is unofficial — games logged here never affect your official DUPR.';
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -201,7 +201,7 @@ function renderGames() {
     const div = document.createElement('div');
     div.className = 'game-row';
     const delta = g.myDelta !== null && g.status === 'counted'
-      ? ` • <span class="${g.myDelta >= 0 ? 'up' : 'down'}">${g.myDelta >= 0 ? '+' : ''}${fmt(g.myDelta)} PPBR</span>`
+      ? ` • <span class="${g.myDelta >= 0 ? 'up' : 'down'}">${g.myDelta >= 0 ? '+' : ''}${fmt(g.myDelta)} PPI</span>`
       : '';
     div.innerHTML = `
       <div class="game-teams">${g.teamA.join(' & ')} <span class="muted">vs</span> ${g.teamB.join(' & ')} — ${g.scoreA}–${g.scoreB}
@@ -257,12 +257,12 @@ function graphPoints() {
     return myHistory.map((r, i) => ({
       label: new Date(r.createdAt).toLocaleDateString(),
       value: r.ppbrAfter,
-      detail: `${new Date(r.createdAt).toLocaleString()} — PPBR ${fmt(r.ppbrAfter)}` +
+      detail: `${new Date(r.createdAt).toLocaleString()} — PPI ${fmt(r.ppbrAfter)}` +
         (r.ppbrBefore !== null ? ` (${r.ppbrAfter - r.ppbrBefore >= 0 ? '+' : ''}${fmt(r.ppbrAfter - r.ppbrBefore)})` : ' (baseline)') +
         (r.note ? ` • ${r.note}` : ''),
     }));
   }
-  // Day by day: one point per day played, PPBR at end of that day.
+  // Day by day: one point per day played, PPI at end of that day.
   const days = new Map();
   for (const r of myHistory) {
     const k = dayKey(r.createdAt);
@@ -308,7 +308,7 @@ function renderGraph() {
   const line = pts.map((p, i) => `${x(i)},${y(p.value)}`).join(' ');
   const baseY = y(me.baselinePpbr);
   wrap.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="PPBR history graph">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="PPI history graph">
       <line x1="${PAD}" y1="${baseY}" x2="${W - PAD}" y2="${baseY}" stroke="#b9c8be" stroke-dasharray="5 5"/>
       <text x="${W - PAD}" y="${baseY - 5}" text-anchor="end" font-size="11" fill="#5c6f63">baseline ${fmt(me.baselinePpbr)}</text>
       <polyline points="${line}" fill="none" stroke="#1d9e57" stroke-width="3" stroke-linejoin="round"/>
@@ -374,7 +374,7 @@ function tileFor(p, role) {
   let badge = '';
   if (picks.partner === p.id) { b.classList.add('selected-partner'); badge = '<span class="badge role-partner">PARTNER</span>'; }
   if (picks.opps.includes(p.id)) { b.classList.add('selected-opp'); badge = `<span class="badge role-opp">OPPONENT ${picks.opps.indexOf(p.id) + 1}</span>`; }
-  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${tileLabelMap.get(p.id) || p.firstName}</div><div class="tile-ppbr">PPBR ${fmt(p.ppbr)}</div>${badge}`;
+  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${tileLabelMap.get(p.id) || p.firstName}</div><div class="tile-ppbr">PPI ${fmt(p.ppbr)}</div>${badge}`;
   b.onclick = () => pickPlayer(p.id, role);
   return b;
 }
@@ -398,10 +398,10 @@ function slotText() {
   const ps = $('partner-slot'), os = $('opp-slot');
   if (picks.partner) {
     const p = byId(picks.partner);
-    ps.innerHTML = `<strong>${p.name}</strong> — PPBR ${fmt(p.ppbr)} <span class="badge role-partner">YOUR PARTNER</span>`;
+    ps.innerHTML = `<strong>${p.name}</strong> — PPI ${fmt(p.ppbr)} <span class="badge role-partner">YOUR PARTNER</span>`;
   } else ps.textContent = 'No partner picked yet — tap a tile below.';
   if (picks.opps.length) {
-    os.innerHTML = picks.opps.map(id => { const p = byId(id); return `<strong>${p.name}</strong> — PPBR ${fmt(p.ppbr)}`; }).join(' & ') + ' <span class="badge role-opp">OPPONENTS</span>';
+    os.innerHTML = picks.opps.map(id => { const p = byId(id); return `<strong>${p.name}</strong> — PPI ${fmt(p.ppbr)}`; }).join(' & ') + ' <span class="badge role-opp">OPPONENTS</span>';
   } else os.textContent = 'No opponents picked yet — tap two tiles below.';
 }
 
@@ -468,7 +468,7 @@ function renderGherkins() {
     return;
   }
   const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPBR on the day`;
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPI on the day`;
   const top = days[0];
   const isToday = top.date === today;
   main.innerHTML = `
@@ -509,7 +509,7 @@ function renderWinners() {
     return;
   }
   const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPBR on the day`;
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPI on the day`;
   const top = days[0];
   const isToday = top.date === today;
   main.innerHTML = `
@@ -530,7 +530,7 @@ function renderAlmost() {
     return;
   }
   const dayLabel = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPBR on the day`;
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPI on the day`;
   const top = days[0];
   const isToday = top.date === today;
   main.innerHTML = `
@@ -717,7 +717,7 @@ function renderPlayerView(p, games, crews) {
       const div = document.createElement('div');
       div.className = 'game-row';
       const delta = g.myDelta !== null && g.status === 'counted'
-        ? ` • <span class="${g.myDelta >= 0 ? 'up' : 'down'}">${g.myDelta >= 0 ? '+' : ''}${fmt(g.myDelta)} PPBR</span>`
+        ? ` • <span class="${g.myDelta >= 0 ? 'up' : 'down'}">${g.myDelta >= 0 ? '+' : ''}${fmt(g.myDelta)} PPI</span>`
         : '';
       div.innerHTML = `
         <div class="game-teams">${g.teamA.join(' & ')} <span class="muted">vs</span> ${g.teamB.join(' & ')} — ${g.scoreA}–${g.scoreB}
@@ -771,7 +771,7 @@ async function submitGame() {
     });
     const moves = data.players.map(p => `${p.firstName} → ${fmt(p.ppbr)}`).join(' • ');
     const done = $('log-done');
-    done.textContent = `Game counted! ${sm}–${so}. New PPBRs: ${moves}. Anyone in the game can veto it within 24 hours.`;
+    done.textContent = `Game counted! ${sm}–${so}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`;
     done.classList.remove('hidden');
     picks = { partner: null, opps: [] };
     $('score-us').textContent = '11';
@@ -821,7 +821,7 @@ async function addRegular() {
 
 async function shareText(text, url) {
   if (navigator.share) {
-    try { await navigator.share({ title: 'PPBR — Pickup Pickleball Rating', text, url }); return; }
+    try { await navigator.share({ title: 'PPI — Pickup Pickleball Index', text, url }); return; }
     catch { /* user cancelled or share failed — fall through to copy */ }
   }
   try {
@@ -945,13 +945,13 @@ function wireEvents() {
       const code = pendingJoinCode || $('ob-code').value.trim();
       if (code) await joinCrew(code, true);
       pendingJoinCode = null;
-      toast('Card created — welcome to PPBR!');
+      toast('Card created — welcome to PPI!');
       await showApp();
     } catch (e) {
       if (e.data && e.data.code === 'DUPLICATE_PHONE' && e.data.existingPlayer) {
         dupPlayer = e.data.existingPlayer;
         $('dup-text').textContent =
-          `The number you entered is already on ${dupPlayer.name}'s card (PPBR ${fmt(dupPlayer.ppbr)}). No second card was created — load the one you have instead.`;
+          `The number you entered is already on ${dupPlayer.name}'s card (PPI ${fmt(dupPlayer.ppbr)}). No second card was created — load the one you have instead.`;
         $('dup-modal').classList.remove('hidden');
       } else {
         err.textContent = e.message;
@@ -1017,13 +1017,13 @@ function wireEvents() {
       deferredInstall.prompt();
       const choice = await deferredInstall.userChoice.catch(() => ({ outcome: 'dismissed' }));
       deferredInstall = null;
-      if (choice.outcome === 'accepted') { toast('PPBR is on your home screen.'); updateInstallBtn(); }
+      if (choice.outcome === 'accepted') { toast('PPI is on your home screen.'); updateInstallBtn(); }
       return;
     }
     const isiOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
     help.textContent = isiOS
-      ? 'On iPhone: tap the Share button (the square with an arrow pointing up) at the bottom of Safari, scroll down, and tap "Add to Home Screen." PPBR gets its own icon, just like an app.'
-      : 'Open your browser\'s menu and tap "Add to Home screen" (or "Install app"). PPBR gets its own icon, just like an app.';
+      ? 'On iPhone: tap the Share button (the square with an arrow pointing up) at the bottom of Safari, scroll down, and tap "Add to Home Screen." PPI gets its own icon, just like an app.'
+      : 'Open your browser\'s menu and tap "Add to Home screen" (or "Install app"). PPI gets its own icon, just like an app.';
     help.classList.remove('hidden');
   });
 
@@ -1041,10 +1041,10 @@ function wireEvents() {
   $('btn-share-trend').addEventListener('click', () => {
     const arrow = (v) => v > 0.0005 ? `▲ +${fmt(v)}` : v < -0.0005 ? `▼ ${fmt(v)}` : '→ 0.00';
     const text =
-      `🏓 My PPBR trend — ${me.name}\n` +
-      `PPBR ${fmt(me.ppbr)} (official DUPR ${fmt(me.officialDupr)})\n` +
+      `🏓 My PPI trend — ${me.name}\n` +
+      `PPI ${fmt(me.ppbr)} (official DUPR ${fmt(me.officialDupr)})\n` +
       `Last 7 days: ${arrow(me.trend7)} • Last 14 days: ${arrow(me.trend14)}\n` +
-      `PPBR is the unofficial pickup rating — if these games had counted, here's what my DUPR would have done.`;
+      `PPI is the unofficial Pickup Pickleball Index — if these games had counted, here's what my DUPR would have done.`;
     shareText(text);
   });
 
@@ -1053,7 +1053,7 @@ function wireEvents() {
     try {
       const data = await api(`/api/players/${me.id}/rebaseline`, { method: 'POST', body: { officialDupr: $('rb-dupr').value } });
       me = data.player;
-      msg.textContent = `Rebaselined — your PPBR is now ${fmt(me.ppbr)}, synced to your official DUPR. Logged for your crew.`;
+      msg.textContent = `Rebaselined — your PPI is now ${fmt(me.ppbr)}, synced to your official DUPR. Logged for your crew.`;
       await refreshAll();
     } catch (e) { msg.textContent = e.message; }
   });
@@ -1065,11 +1065,11 @@ function wireEvents() {
   });
 
   $('btn-remove-me').addEventListener('click', async () => {
-    if (!confirm('Remove you from PPBR permanently? Your card, photo, phone number, and rating history will be deleted. Games you played stay on record for the other players — their ratings don\'t change — with your name shown as "Former player." This can\'t be undone.')) return;
+    if (!confirm('Remove you from PPI permanently? Your card, photo, phone number, and rating history will be deleted. Games you played stay on record for the other players — their ratings don\'t change — with your name shown as "Former player." This can\'t be undone.')) return;
     try {
       await api(`/api/players/${me.id}`, { method: 'DELETE' });
       store.meId = null;
-      alert('Your card and data have been removed from PPBR.');
+      alert('Your card and data have been removed from PPI.');
       location.href = '/';
     } catch (e) { toast(e.message); }
   });
@@ -1083,8 +1083,8 @@ function wireEvents() {
     const crew = currentCrew(); if (!crew) return;
     const url = joinUrl(crew.joinCode);
     const text =
-      `Join my PPBR crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
-      `PPBR is the unofficial pickup pickleball rating: games here never affect your official DUPR — your DUPR is only your starting number.`;
+      `Join my PPI crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
+      `PPI is the unofficial Pickup Pickleball Index: games here never affect your official DUPR — your DUPR is only your starting number.`;
     shareText(text, url);
   });
 
