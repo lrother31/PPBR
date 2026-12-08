@@ -58,6 +58,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('GET / serves the app page', homePage.status === 200);
     check('page links the install manifest and has the home-screen button',
       homeHtml.includes('/manifest.json') && homeHtml.includes('btn-install') && homeHtml.includes('apple-touch-icon'));
+    const appJsRes = await req('GET', '/app.js');
+    check('app.js carries the same-first-name tile disambiguation',
+      appJsRes.status === 200 && appJsRes.text.includes('function tileLabels'));
     const manifestRes = await fetch(BASE + '/manifest.json');
     const manifest = await manifestRes.json().catch(() => null);
     check('manifest.json serves and names PPBR', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPBR');
@@ -69,8 +72,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const cssText = await cssRes.text();
     check('stylesheet disables double-tap zoom on tap targets (score steppers stay flat)',
       cssText.includes('touch-action: manipulation'));
-    const appJsRes = await fetch(BASE + '/app.js');
-    const appJsText = await appJsRes.text();
+    const appJsRes2 = await fetch(BASE + '/app.js');
+    const appJsText = await appJsRes2.text();
     check('join landing moves the create card above Welcome back',
       appJsText.includes('insertBefore(createCard, welcomeCard)'));
     check('onboarding leads with Welcome back, create card below it',
