@@ -1,36 +1,53 @@
 'use strict';
 /**
- * PPBR rating engine — a DUPR-MIRROR APPROXIMATION.
+ * PPI rating engine — purpose-built for pickup pickleball (Dec 8, 2026).
  *
- * DUPR's exact formula is proprietary. PPBR mirrors its published method as
- * closely as possible: a modified Elo where each game moves a rating based on
- * PERFORMANCE vs EXPECTATION — the score you actually produced compared with
- * the score the four ratings predicted — weighted by:
- *   - MARGIN: a blowout moves ratings more than a squeaker (via point share).
- *   - EXPERIENCE: newer players (fewer logged games) move faster; established
- *     players move slower. (DUPR behaves the same way.)
- *   - RECENCY: a small extra weight on a player's most recent games is folded
- *     into the experience curve — early games in a player's history count for
- *     more of their movement, later games settle.
- *   - THE 0.5 RULE (DUPR algorithm update, announced Nov 24, 2026; rolled out
- *     Nov 4, applied to every match submitted since Nov 23, 2026): when the
- *     AVERAGE rating of each doubles team is 0.5 or greater apart and the
- *     higher-rated team wins, all four players stay unchanged, whatever the
- *     score. An upset still counts as before, and teams within 0.5 move on
- *     performance vs expectation as usual. PPBR mirrors this because its
- *     whole point is "if these games had counted, here's what your DUPR
- *     would have done" — under the old PPBR math a 4.0/4.0 team beating a
- *     3.3/3.3 team 11-9 would have LOST rating, the exact outcome DUPR
- *     removed.
+ * The base mirrors DUPR's PUBLISHED method (DUPR's exact formula is
+ * proprietary and has never been released): performance vs expectation on
+ * point share, weighted by margin, recency and experience, on the same
+ * rating scale, seeded from the player's self-reported official DUPR.
  *
- * Framing shown to users: "If these games had counted, here's what your DUPR
- * would have done." It is an approximation, never identical to DUPR.
+ * On top of that base, three purpose-built adjustments for pickup play,
+ * where partners are random and levels are mixed:
+ *   1. WIN-FIRST BLEND: ~58% of every move is the RESULT (win/loss, priced
+ *      against the other team's strength via expected win probability);
+ *      ~42% is the performance-vs-expectation margin math from the base.
+ *      A hard floor rides on top: a win NEVER lowers a rating and a loss
+ *      NEVER raises one. (Under the pure DUPR-mirror math, winning a close
+ *      game you were "supposed" to win big could cost you rating — in the
+ *      pilot's first 19 games, 16 of 76 player-games ended backwards.)
+ *   2. TAPER INSTEAD OF THE FREEZE: DUPR's 0.5 rule (Nov 2026) freezes a
+ *      game entirely when team averages are 0.5+ apart and the favorite
+ *      wins. In pickup that gap is half the morning, so PPI never freezes:
+ *      movement tapers as the gap grows (full weight within 0.25, ~half
+ *      at 0.5, a quarter beyond 0.75). An upset always counts in full —
+ *      it's the most informative result in pickup.
+ *   3. EXPERIENCE RAMP (kept from the base, and it matters MORE here):
+ *      new players move faster (1.4x for their first 5 games, settling to
+ *      0.8x after 30). In DUPR the ramp settles a new rating; in PPI it is
+ *      also the correction window for a self-reported baseline that may be
+ *      rounded, stale, or optimistic.
+ *
+ * Every game still moves a player only a small step (hard cap ±0.12), and
+ * both partners on a team move by the same amount.
+ *
+ * Framing shown to users: "PPI loosely follows a DUPR-style rating system,
+ * but it's purpose-built for pickup pickleball." PPI is unofficial; games
+ * logged here never affect official DUPR.
  */
 
 const MAX_MOVE = 0.12; // hard cap on any single-game move, like DUPR's small steps
+const K_RESULT = 0.07; // win/loss component (~58% of a typical move)
+const K_MARGIN = 0.05; // performance-vs-expectation component (~42%)
+const MIN_MOVE = 0.005; // the sign floor: a win pays at least this, a loss costs at least this
 
 /** Expected point share for a team, from the two team ratings (logistic). */
 function expectedShare(teamRating, oppRating) {
+  return 1 / (1 + Math.pow(10, -(teamRating - oppRating) * 1.2));
+}
+
+/** Expected win probability for a team, from the two team ratings (logistic). */
+function expectedWinProb(teamRating, oppRating) {
   return 1 / (1 + Math.pow(10, -(teamRating - oppRating) * 1.2));
 }
 
@@ -43,6 +60,18 @@ function experienceFactor(gamesPlayed) {
 }
 
 /**
+ * Movement taper for when the higher-rated team wins: full weight when the
+ * teams are within 0.25, easing to a quarter beyond 0.75. Upsets (and games
+ * between level teams) always count in full.
+ */
+function gapWeight(gap) {
+  if (gap <= 0.25) return 1;
+  if (gap <= 0.5) return 1 - (gap - 0.25) * 2;   // 1.0 -> 0.5
+  if (gap <= 0.75) return 0.5 - (gap - 0.5) * 1; // 0.5 -> 0.25
+  return 0.25;
+}
+
+/**
  * Compute per-player deltas for a doubles game.
  * players: { a1, a2, b1, b2 } each { id, ppbr, games_played }
  * Returns { playerId: delta }.
@@ -50,28 +79,30 @@ function experienceFactor(gamesPlayed) {
 function computeDeltas({ a1, a2, b1, b2 }, scoreA, scoreB) {
   const teamA = (a1.ppbr + a2.ppbr) / 2;
   const teamB = (b1.ppbr + b2.ppbr) / 2;
-  // DUPR 0.5 rule (Nov 2026): team averages 0.5+ apart and the higher-rated
-  // team wins -> nobody moves, whatever the score. Upsets still count.
-  if (Math.abs(teamA - teamB) >= 0.5) {
-    const higherWins = (teamA > teamB && scoreA > scoreB) || (teamB > teamA && scoreB > scoreA);
-    if (higherWins) return { [a1.id]: 0, [a2.id]: 0, [b1.id]: 0, [b2.id]: 0 };
-  }
+  const gap = Math.abs(teamA - teamB);
   const total = scoreA + scoreB;
   const shareA = scoreA / total;
   const shareB = scoreB / total;
   const expA = expectedShare(teamA, teamB);
   const expB = expectedShare(teamB, teamA);
-  const BASE_K = 0.28;
+  const winProbA = expectedWinProb(teamA, teamB);
+  const aWon = scoreA > scoreB;
+  const higherWon = (teamA > teamB && aWon) || (teamB > teamA && !aWon);
+  const w = higherWon ? gapWeight(gap) : 1;
 
   const deltas = {};
-  for (const p of [a1, a2]) {
-    const raw = BASE_K * experienceFactor(p.games_played) * (shareA - expA);
+  const side = (p, share, exp, winProb, won) => {
+    let raw = experienceFactor(p.games_played) *
+      (K_RESULT * ((won ? 1 : 0) - winProb) + K_MARGIN * (share - exp));
+    raw *= w;
+    if (won && raw < MIN_MOVE) raw = MIN_MOVE;   // a win never costs rating
+    if (!won && raw > -MIN_MOVE) raw = -MIN_MOVE; // a loss never pays rating
     deltas[p.id] = clamp(raw);
-  }
-  for (const p of [b1, b2]) {
-    const raw = BASE_K * experienceFactor(p.games_played) * (shareB - expB);
-    deltas[p.id] = clamp(raw);
-  }
+  };
+  side(a1, shareA, expA, winProbA, aWon);
+  side(a2, shareA, expA, winProbA, aWon);
+  side(b1, shareB, expB, 1 - winProbA, !aWon);
+  side(b2, shareB, expB, 1 - winProbA, !aWon);
   return deltas;
 }
 
@@ -81,4 +112,4 @@ function clamp(v) {
 
 const round3 = (v) => Math.round(v * 1000) / 1000;
 
-module.exports = { computeDeltas, expectedShare, experienceFactor, round3, MAX_MOVE };
+module.exports = { computeDeltas, expectedShare, expectedWinProb, experienceFactor, gapWeight, round3, MAX_MOVE };
