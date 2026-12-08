@@ -356,12 +356,14 @@ app.get('/api/crews/:id', (req, res) => {
   const cutoffDay = phxDay(new Date(Date.now() - 6 * 86400000).toISOString());
   const cutoff30 = phxDay(new Date(Date.now() - 29 * 86400000).toISOString()); // award-history window
   const memberIds = new Set(roster.map(r => r.id));
+  const crewGameIds = new Set(db.prepare('SELECT id FROM games WHERE crew_id = ?').all(crew.id).map(g => g.id));
   const hist = db.prepare(
     "SELECT player_id, game_id, type, ppbr_before, ppbr_after, created_at FROM rating_history WHERE type IN ('game', 'veto_reversal', 'veto_restore') ORDER BY created_at ASC, id ASC"
   ).all();
   const byDay = new Map();
   for (const h of hist) {
     if (!memberIds.has(h.player_id)) continue;
+    if (!h.game_id || !crewGameIds.has(h.game_id)) continue; // a crew's Surge counts only games played in that crew
     const day = phxDay(h.created_at);
     if (day < cutoff30) continue;
     if (!byDay.has(day)) byDay.set(day, new Map());

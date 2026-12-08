@@ -63,7 +63,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       appJsRes.status === 200 && appJsRes.text.includes('function tileLabels'));
     const manifestRes = await fetch(BASE + '/manifest.json');
     const manifest = await manifestRes.json().catch(() => null);
-    check('manifest.json serves and names PPBR', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPBR');
+    check('manifest.json serves and names PPI', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPI');
     const swRes = await fetch(BASE + '/sw.js');
     check('service worker serves', swRes.status === 200);
     const iconRes = await fetch(BASE + '/icon-192.png');
@@ -422,6 +422,17 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('crews: one PPBR — moved by the new-crew game and seen moved in the old crew',
       afterCross !== beforeCross && !!larryInOld && Math.abs(larryInOld.ppbr - afterCross) < 0.0005,
       `before=${beforeCross} after=${afterCross} oldCrewSees=${larryInOld && larryInOld.ppbr}`);
+    const homeMoversBefore = (await req('GET', `/api/crews/${crewId}`)).json.dailyMovers.length;
+    const ccFresh = await req('POST', '/api/crews', { playerId: larry.id, name: 'Fresh Starters', kind: 'crew' });
+    const freshView = await req('GET', `/api/crews/${ccFresh.json.crew.id}`);
+    check('crews: a brand-new crew starts with empty awards (no bleed from other crews)',
+      ccFresh.status === 201 && freshView.json.dailyMovers.length === 0 &&
+      (freshView.json.awardHistory || []).every(d => !d.pimp && !d.limp && !d.winner && !d.almost && !(d.pickles || []).length) &&
+      freshView.json.dailyGherkins.length === 0 && freshView.json.dailyWinners.length === 0 && freshView.json.dailyAlmost.length === 0,
+      JSON.stringify(freshView.json.dailyMovers).slice(0, 200));
+    const homeMoversAfter = (await req('GET', `/api/crews/${crewId}`)).json.dailyMovers.length;
+    check('crews: home crew Surge unchanged by the new-crew check', homeMoversAfter === homeMoversBefore,
+      `before=${homeMoversBefore} after=${homeMoversAfter}`);
     const cc2 = await req('POST', '/api/crews', { playerId: adds[0].id, name: '', kind: 'sesh' });
     check('sesh: blank name auto-names a Quick Pickle Sesh',
       cc2.status === 201 && /Quick Pickle Sesh/.test(cc2.json.crew.name), JSON.stringify(cc2.json).slice(0, 200));
