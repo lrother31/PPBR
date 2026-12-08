@@ -166,7 +166,7 @@ function renderHome() {
     $('stat-pickles').textContent = s.games ? `${s.picklesDealt}–${s.picklesEaten}` : '—';
     const bp = s.bestPartner;
     if (bp && bp.wins > 0) {
-      $('stat-partner').innerHTML = `Best partner: <strong>${bp.name}</strong> — ${bp.wins} win${bp.wins === 1 ? '' : 's'} together in ${bp.games} game${bp.games === 1 ? '' : 's'}`;
+      $('stat-partner').innerHTML = `Best partner: <strong>${bp.name}</strong> — ${bp.wins}–${bp.games - bp.wins} together`;
       $('stat-partner-row').classList.remove('hidden');
     } else {
       $('stat-partner-row').classList.add('hidden');
