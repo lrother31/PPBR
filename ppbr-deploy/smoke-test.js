@@ -438,6 +438,25 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('temp player removed', tempDel.status === 200);
     const tempRe = await req('POST', '/api/players', { name: 'Temp Player', officialDupr: 3.25, phone: '(480) 555-7777' });
     check('removed phone can sign up fresh (no false duplicate)', tempRe.status === 201);
+
+    // 14. Best partner = most wins together; ties broken by record together
+    // (win %), then by the most recent game together.
+    const bpNames = ['Partner Subject', 'Partner Alpha', 'Partner Bravo', 'Partner Opp One', 'Partner Opp Two'];
+    const bpP = [];
+    for (const name of bpNames) {
+      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: 3.5 });
+      bpP.push(r.json.player);
+    }
+    const [bS, bA, bB, bO1, bO2] = bpP;
+    await req('POST', '/api/games', { crewId, submittedBy: bS.id, partnerId: bA.id, opp1Id: bO1.id, opp2Id: bO2.id, scoreMine: 11, scoreOpp: 5 });
+    await req('POST', '/api/games', { crewId, submittedBy: bS.id, partnerId: bB.id, opp1Id: bO1.id, opp2Id: bO2.id, scoreMine: 11, scoreOpp: 5 });
+    let bpNow = (await req('GET', `/api/players/${bS.id}`)).json.player.stats.bestPartner;
+    check('best partner: tied wins and record goes to the most recent partner',
+      !!bpNow && bpNow.name === 'Partner Bravo' && bpNow.wins === 1 && bpNow.games === 1);
+    await req('POST', '/api/games', { crewId, submittedBy: bS.id, partnerId: bA.id, opp1Id: bO1.id, opp2Id: bO2.id, scoreMine: 5, scoreOpp: 11 });
+    bpNow = (await req('GET', `/api/players/${bS.id}`)).json.player.stats.bestPartner;
+    check('best partner: a worse record together loses the tie despite a newer game',
+      !!bpNow && bpNow.name === 'Partner Bravo' && bpNow.wins === 1 && bpNow.games === 1);
   } finally {
     server.kill('SIGTERM');
     await sleep(300);

@@ -67,8 +67,9 @@ function statsFor(playerId) {
     if (mine === 0) picklesEaten++;
     results.push(won ? 'W' : 'L');
     const partnerId = g.a1 === playerId ? g.a2 : g.a2 === playerId ? g.a1 : g.b1 === playerId ? g.b2 : g.b1;
-    const rec = partners.get(partnerId) || { games: 0, wins: 0 };
+    const rec = partners.get(partnerId) || { games: 0, wins: 0, lastGameId: 0 };
     rec.games++; if (won) rec.wins++;
+    rec.lastGameId = g.id;
     partners.set(partnerId, rec);
   }
   let streak = null;
@@ -78,12 +79,21 @@ function statsFor(playerId) {
     for (let i = results.length - 1; i >= 0 && results[i] === last; i--) n++;
     streak = { type: last, count: n };
   }
-  let bestPartner = null;
+  /* Best partner: most wins together; ties broken by the better record
+     together (win %), then by the most recent game together. */
+  let bestCand = null;
   for (const [pid, rec] of partners) {
-    if (!bestPartner || rec.wins > bestPartner.wins || (rec.wins === bestPartner.wins && rec.games > bestPartner.games)) {
-      const prow = db.prepare('SELECT name FROM players WHERE id = ?').get(pid);
-      bestPartner = { name: prow ? prow.name : 'Player', wins: rec.wins, games: rec.games };
+    const pct = rec.wins / rec.games;
+    if (!bestCand || rec.wins > bestCand.wins
+      || (rec.wins === bestCand.wins && pct > bestCand.wins / bestCand.games)
+      || (rec.wins === bestCand.wins && pct === bestCand.wins / bestCand.games && rec.lastGameId > bestCand.lastGameId)) {
+      bestCand = { pid, wins: rec.wins, games: rec.games, lastGameId: rec.lastGameId };
     }
+  }
+  let bestPartner = null;
+  if (bestCand) {
+    const prow = db.prepare('SELECT name FROM players WHERE id = ?').get(bestCand.pid);
+    bestPartner = { name: prow ? prow.name : 'Player', wins: bestCand.wins, games: bestCand.games };
   }
   const total = games.length;
   return {
