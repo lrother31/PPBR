@@ -67,6 +67,7 @@ function currentCrew() { return myCrews.find(c => c.id === selectedCrewId) || my
 async function selectCrew(id) {
   selectedCrewId = id;
   localStorage.setItem('ppbr_crew_id', String(id));
+  const mq = $('ms-query'); if (mq) { mq.value = ''; $('ms-results').innerHTML = ''; $('ms-msg').textContent = ''; }
   await refreshAll();
 }
 
@@ -819,6 +820,54 @@ async function addRegular() {
   } catch (e) { msg.textContent = e.message; }
 }
 
+/* ---- Add from your other crews: live name search + one-tap add ---- */
+let msResults = [];
+let msTimer = null;
+
+function renderMemberSearch() {
+  const box = $('ms-results');
+  if (!box) return;
+  box.innerHTML = '';
+  const inCrew = new Set(((crewDetail && crewDetail.roster) || []).map(p => p.id));
+  for (const p of msResults) {
+    const row = document.createElement('div');
+    row.className = 'roster-row ms-row';
+    const already = inCrew.has(p.id);
+    row.innerHTML = `
+      ${avatarHtml(p)}
+      <div class="roster-info">
+        <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
+        <div class="muted small">PPI ${fmt(p.ppbr)} • DUPR ${fmt(p.officialDupr)}</div>
+      </div>
+      ${already ? '<div class="ms-in">In this crew ✓</div>' : `<button class="btn ms-add">Add</button>`}`;
+    if (!already) {
+      row.querySelector('.ms-add').addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget;
+        btn.disabled = true; btn.textContent = 'Adding…';
+        try {
+          await api(`/api/crews/${currentCrew().id}/add-member`, { method: 'POST', body: { playerId: me.id, memberId: p.id } });
+          $('ms-msg').textContent = `${p.name} added to ${currentCrew().name}.`;
+          await refreshAll();
+          renderMemberSearch();
+        } catch (e) { $('ms-msg').textContent = e.message; btn.disabled = false; btn.textContent = 'Add'; }
+      });
+    }
+    box.appendChild(row);
+  }
+}
+
+async function runMemberSearch() {
+  const q = $('ms-query').value.trim();
+  const msg = $('ms-msg');
+  if (!q) { msResults = []; renderMemberSearch(); msg.textContent = ''; return; }
+  try {
+    const data = await api(`/api/players/search?by=${me.id}&q=${encodeURIComponent(q)}`);
+    msResults = data.results || [];
+    renderMemberSearch();
+    msg.textContent = msResults.length ? '' : 'No one in your crews matches that name — add them with "Add a regular" below instead (you\'ll need their phone number).';
+  } catch (e) { msg.textContent = e.message; }
+}
+
 async function shareText(text, url) {
   if (navigator.share) {
     try { await navigator.share({ title: 'PPI — Pickup Pickleball Index', text, url }); return; }
@@ -1009,6 +1058,7 @@ function wireEvents() {
   $('btn-submit-game').addEventListener('click', submitGame);
   $('qa-add').addEventListener('click', () => quickAdd());
   $('ar-add').addEventListener('click', addRegular);
+  $('ms-query').addEventListener('input', () => { clearTimeout(msTimer); msTimer = setTimeout(runMemberSearch, 120); });
 
   updateInstallBtn();
   $('btn-install').addEventListener('click', async () => {
