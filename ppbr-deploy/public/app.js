@@ -155,6 +155,12 @@ function renderHome() {
   $('my-dupr').textContent = fmt(me.officialDupr);
   $('trend7').innerHTML = trendHtml(me.trend7);
   $('trend14').innerHTML = trendHtml(me.trend14);
+  if (me.stats) {
+    $('stat-record').textContent = `${me.stats.wins}–${me.stats.losses}`;
+    $('stat-winpct').textContent = me.stats.games ? `${Math.round(me.stats.winPct * 100)}%` : '—';
+    $('stat-diff').textContent = me.stats.games ? `${me.stats.pointDiff > 0 ? '+' : ''}${me.stats.pointDiff}` : '—';
+    $('stat-points').textContent = me.stats.games ? `${me.stats.pointsFor}–${me.stats.pointsAgainst}` : '—';
+  }
   renderGames();
   renderGraph();
 }
