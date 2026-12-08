@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS rating_history (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   player_id   INTEGER NOT NULL REFERENCES players(id),
   game_id     INTEGER REFERENCES games(id),
-  type        TEXT NOT NULL,  -- baseline | game | veto_reversal | rebaseline
+  type        TEXT NOT NULL,  -- baseline | game | veto_reversal | veto_restore | rebaseline
   ppbr_before REAL,           -- NULL for the initial baseline row
   ppbr_after  REAL NOT NULL,
   note        TEXT,
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS activity (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   crew_id    INTEGER REFERENCES crews(id),
   player_id  INTEGER REFERENCES players(id),
-  type       TEXT NOT NULL,   -- join | veto | rebaseline | checkin | game
+  type       TEXT NOT NULL,   -- join | veto | unveto | rebaseline | checkin | game
   detail     TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
