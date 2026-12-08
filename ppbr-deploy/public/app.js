@@ -786,12 +786,15 @@ async function submitGame() {
 async function quickAdd(asOpponentFallback = true) {
   const name = $('qa-name').value.trim();
   const dupr = $('qa-dupr').value;
+  const phone = $('qa-phone').value.trim();
   const msg = $('qa-msg');
   if (!currentCrew()) { msg.textContent = 'Join a crew first.'; return; }
   try {
-    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr } });
-    msg.textContent = data.existing ? `${data.player.name} is already in the crew — picked them for this game.` : `${data.player.name} added to the crew and picked for this game.`;
-    $('qa-name').value = ''; $('qa-dupr').value = '';
+    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr, phone } });
+    msg.textContent = data.matchedByPhone
+      ? `${data.player.name} already had a card — added it to the crew and picked them for this game.`
+      : data.existing ? `${data.player.name} is already in the crew — picked them for this game.` : `${data.player.name} added to the crew and picked for this game.`;
+    $('qa-name').value = ''; $('qa-dupr').value = ''; $('qa-phone').value = '';
     await refreshAll();
     const id = data.player.id;
     if (!picks.partner && id !== me.id) picks.partner = id;
@@ -803,12 +806,15 @@ async function quickAdd(asOpponentFallback = true) {
 async function addRegular() {
   const name = $('ar-name').value.trim();
   const dupr = $('ar-dupr').value;
+  const phone = $('ar-phone').value.trim();
   const msg = $('ar-msg');
   if (!currentCrew()) { msg.textContent = 'Join a crew first.'; return; }
   try {
-    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr } });
-    msg.textContent = data.existing ? `${data.player.name} is already in the crew.` : `${data.player.name} added to ${currentCrew().name}.`;
-    $('ar-name').value = ''; $('ar-dupr').value = '';
+    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr, phone } });
+    msg.textContent = data.matchedByPhone
+      ? `${data.player.name} already had a card — added it to ${currentCrew().name}.`
+      : data.existing ? `${data.player.name} is already in the crew.` : `${data.player.name} added to ${currentCrew().name}.`;
+    $('ar-name').value = ''; $('ar-dupr').value = ''; $('ar-phone').value = '';
     await refreshAll();
   } catch (e) { msg.textContent = e.message; }
 }
