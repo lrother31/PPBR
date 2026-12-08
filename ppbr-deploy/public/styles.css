@@ -99,6 +99,7 @@ button, .tile { touch-action: manipulation; }
 .btn.big { width: 100%; font-size: 18px; padding: 15px; margin-top: 10px; }
 .btn:active { transform: scale(.98); }
 .btn.danger-ghost { border-color: #e3b6b6; color: var(--red); }
+.btn.linklike { background: none; border: none; color: var(--green); text-decoration: underline; padding: 4px 0; font-size: 14px; }
 .row { display: flex; }
 .row.gap { gap: 10px; flex-wrap: wrap; }
 

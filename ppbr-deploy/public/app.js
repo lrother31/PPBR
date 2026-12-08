@@ -134,7 +134,7 @@ async function refreshAll() {
 /* ================= VIEWS ================= */
 
 function switchView(name) {
-  for (const v of ['home', 'log', 'crew', 'player']) {
+  for (const v of ['home', 'log', 'crew', 'player', 'explainer']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
@@ -1088,13 +1088,16 @@ function wireEvents() {
     } catch (e) { toast(e.message); }
   });
 
+  $('btn-explainer').addEventListener('click', () => switchView('explainer'));
+  $('btn-explainer-back').addEventListener('click', () => switchView('home'));
+
   $('btn-share-trend').addEventListener('click', () => {
     const arrow = (v) => v > 0.0005 ? `▲ +${fmt(v)}` : v < -0.0005 ? `▼ ${fmt(v)}` : '→ 0.00';
     const text =
       `🏓 My PPI trend — ${me.name}\n` +
       `PPI ${fmt(me.ppbr)} (official DUPR ${fmt(me.officialDupr)})\n` +
       `Last 7 days: ${arrow(me.trend7)} • Last 14 days: ${arrow(me.trend14)}\n` +
-      `PPI is the unofficial Pickup Pickleball Index — if these games had counted, here's what my DUPR would have done.`;
+      `PPI is the unofficial Pickup Pickleball Index — a DUPR-style rating purpose-built for pickup play.`;
     shareText(text);
   });
 
