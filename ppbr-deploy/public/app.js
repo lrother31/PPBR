@@ -133,7 +133,7 @@ async function refreshAll() {
 /* ================= VIEWS ================= */
 
 function switchView(name) {
-  for (const v of ['home', 'log', 'crew']) {
+  for (const v of ['home', 'log', 'crew', 'player']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
@@ -613,7 +613,7 @@ function renderCrew() {
   }
   for (const p of crewDetail.roster) {
     const row = document.createElement('div');
-    row.className = 'roster-row';
+    row.className = 'roster-row tappable';
     row.innerHTML = `
       ${avatarHtml(p)}
       <div class="roster-info">
@@ -623,13 +623,79 @@ function renderCrew() {
       <div>
         <div class="roster-ppbr">${fmt(p.ppbr)}</div>
         <div class="small" style="text-align:right">7d ${trendHtml(p.trend7)} · 14d ${trendHtml(p.trend14)}</div>
-      </div>`;
+      </div>
+      <div class="chev">›</div>`;
+    row.onclick = () => openPlayer(p.id, p);
     wrap.appendChild(row);
   }
   const act = $('activity');
   act.innerHTML = crewDetail.activity.length
     ? crewDetail.activity.map(a => `<div class="activity-row">${a.detail}<div class="game-meta">${new Date(a.createdAt).toLocaleString()}</div></div>`).join('')
     : '<p class="muted">No activity yet.</p>';
+}
+
+/* ---- Viewing another crew member's card (read-only) ---- */
+async function openPlayer(id, hint) {
+  if (me && id === me.id) { switchView('home'); return; }
+  if (hint) renderPlayerView(hint, null, null);
+  switchView('player');
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === 'crew'));
+  try {
+    const d = await api(`/api/players/${id}`);
+    const g = await api(`/api/players/${id}/games`);
+    renderPlayerView(d.player, g.games, d.crews);
+  } catch (e) { toast(e.message); }
+}
+
+function renderPlayerView(p, games, crews) {
+  $('pv-avatar').innerHTML = p.photo
+    ? `<img src="${p.photo}" alt="">`
+    : `<span class="initials">${initials(p.name)}</span>`;
+  $('pv-name').textContent = p.name;
+  const crewNames = crews ? crews.map(c => c.name).join(', ') : '';
+  $('pv-meta').textContent = `${crewNames ? `${crewNames} • ` : ''}${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'} logged`;
+  $('pv-ppbr').textContent = fmt(p.ppbr);
+  $('pv-dupr').textContent = fmt(p.officialDupr);
+  $('pv-trend7').innerHTML = trendHtml(p.trend7);
+  $('pv-trend14').innerHTML = trendHtml(p.trend14);
+  const s = p.stats;
+  if (s) {
+    $('pv-stat-record').textContent = s.games ? `${s.wins}–${s.losses}` : '—';
+    $('pv-stat-winpct').textContent = s.games ? s.winPct.toFixed(3).replace(/^0(?=\.)/, '') : '—';
+    $('pv-stat-streak').textContent = s.streak ? `${s.streak.type}${s.streak.count}` : '—';
+    $('pv-stat-diff').textContent = s.games ? `${s.pointDiff > 0 ? '+' : ''}${s.pointDiff}` : '—';
+    $('pv-stat-pf').textContent = s.games ? s.pointsFor : '—';
+    $('pv-stat-pa').textContent = s.games ? s.pointsAgainst : '—';
+    $('pv-stat-pickles').textContent = s.games ? `${s.picklesDealt}–${s.picklesEaten}` : '—';
+    const bp = s.bestPartner;
+    if (bp && bp.wins > 0) {
+      $('pv-stat-partner').innerHTML = `Best partner: <strong>${bp.name}</strong> — ${bp.wins}–${bp.games - bp.wins} together`;
+      $('pv-stat-partner-row').classList.remove('hidden');
+    } else {
+      $('pv-stat-partner-row').classList.add('hidden');
+    }
+  }
+  if (games) {
+    $('pv-games-title').textContent = `${p.firstName}'s games`;
+    const wrap = $('pv-games');
+    wrap.innerHTML = '';
+    if (!games.length) {
+      wrap.innerHTML = '<p class="muted">No games yet.</p>';
+      return;
+    }
+    for (const g of games) {
+      const div = document.createElement('div');
+      div.className = 'game-row';
+      const delta = g.myDelta !== null && g.status === 'counted'
+        ? ` • <span class="${g.myDelta >= 0 ? 'up' : 'down'}">${g.myDelta >= 0 ? '+' : ''}${fmt(g.myDelta)} PPBR</span>`
+        : '';
+      div.innerHTML = `
+        <div class="game-teams">${g.teamA.join(' & ')} <span class="muted">vs</span> ${g.teamB.join(' & ')} — ${g.scoreA}–${g.scoreB}
+          <span class="badge ${g.status}">${g.status === 'counted' ? 'Counts' : 'Voided'}</span></div>
+        <div class="game-meta">${new Date(g.createdAt).toLocaleString()}${delta}${g.status === 'voided' ? ` • Voided by ${g.voidedByName || 'a player'} — ratings reversed` : ''}</div>`;
+      wrap.appendChild(div);
+    }
+  }
 }
 
 async function joinCrew(code, silent = false) {
@@ -924,6 +990,8 @@ function wireEvents() {
       : 'Open your browser\'s menu and tap "Add to Home screen" (or "Install app"). PPBR gets its own icon, just like an app.';
     help.classList.remove('hidden');
   });
+
+  $('btn-back-crew').addEventListener('click', () => switchView('crew'));
 
   $('btn-checkin').addEventListener('click', async () => {
     if (!currentCrew()) { toast('Join a crew first.'); return; }

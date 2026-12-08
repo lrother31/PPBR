@@ -155,6 +155,46 @@
     </div>
   </section>
 
+  <!-- ======================= PLAYER CARD (viewing a crew member) ======================= -->
+  <section id="view-player" class="view hidden">
+    <button id="btn-back-crew" class="btn">← Back to crew</button>
+    <div class="card" style="margin-top:10px">
+      <div class="mycard-top">
+        <div id="pv-avatar" class="avatar-btn" style="cursor:default"></div>
+        <div class="mycard-id">
+          <div id="pv-name" class="my-name"></div>
+          <div id="pv-meta" class="muted small"></div>
+        </div>
+      </div>
+      <div class="rating-row">
+        <div class="rating-box">
+          <div class="rating-label">PPBR</div>
+          <div id="pv-ppbr" class="rating-big"></div>
+        </div>
+        <div class="rating-box">
+          <div class="rating-label">Official DUPR</div>
+          <div id="pv-dupr" class="rating-big dim"></div>
+        </div>
+      </div>
+      <div class="trend-row">
+        <div class="trend-box"><span class="trend-label">Last 7 days</span> <span id="pv-trend7"></span></div>
+        <div class="trend-box"><span class="trend-label">Last 14 days</span> <span id="pv-trend14"></span></div>
+      </div>
+      <table class="stats-table">
+        <thead><tr><th>W–L</th><th>Win%</th><th>Streak</th><th>Diff</th><th>PF</th><th>PA</th><th>Pickles</th></tr></thead>
+        <tbody>
+          <tr><td id="pv-stat-record">—</td><td id="pv-stat-winpct">—</td><td id="pv-stat-streak">—</td><td id="pv-stat-diff">—</td><td id="pv-stat-pf">—</td><td id="pv-stat-pa">—</td><td id="pv-stat-pickles">—</td></tr>
+          <tr id="pv-stat-partner-row" class="hidden"><td class="stat-partner" colspan="7" id="pv-stat-partner"></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2 id="pv-games-title">Their games</h2>
+      <div id="pv-games"></div>
+    </div>
+  </section>
+
   <!-- ======================= LOG ======================= -->
   <section id="view-log" class="view hidden">
     <div class="card">

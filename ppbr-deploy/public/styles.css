@@ -189,6 +189,9 @@ button, .tile { touch-action: manipulation; }
 .join-code-big { text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 2px; margin: 6px 0 12px; }
 .invite-card .row { justify-content: center; }
 .roster-row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-top: 1px solid #eef2ef; }
+.roster-row.tappable { cursor: pointer; }
+.roster-row.tappable:active { background: #eef4ef; }
+.roster-row .chev { font-size: 24px; color: var(--muted); padding-left: 2px; }
 .roster-row:first-child { border-top: none; }
 .roster-row img, .roster-row .tile-initials {
   width: 48px; height: 48px; border-radius: 50%; object-fit: cover; flex: none;
