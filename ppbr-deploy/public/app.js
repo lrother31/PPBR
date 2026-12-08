@@ -156,10 +156,21 @@ function renderHome() {
   $('trend7').innerHTML = trendHtml(me.trend7);
   $('trend14').innerHTML = trendHtml(me.trend14);
   if (me.stats) {
-    $('stat-record').textContent = `${me.stats.wins}–${me.stats.losses}`;
-    $('stat-winpct').textContent = me.stats.games ? `${Math.round(me.stats.winPct * 100)}%` : '—';
-    $('stat-diff').textContent = me.stats.games ? `${me.stats.pointDiff > 0 ? '+' : ''}${me.stats.pointDiff}` : '—';
-    $('stat-points').textContent = me.stats.games ? `${me.stats.pointsFor}–${me.stats.pointsAgainst}` : '—';
+    const s = me.stats;
+    $('stat-record').textContent = s.games ? `${s.wins}–${s.losses}` : '—';
+    $('stat-winpct').textContent = s.games ? s.winPct.toFixed(3).replace(/^0(?=\.)/, '') : '—';
+    $('stat-streak').textContent = s.streak ? `${s.streak.type}${s.streak.count}` : '—';
+    $('stat-diff').textContent = s.games ? `${s.pointDiff > 0 ? '+' : ''}${s.pointDiff}` : '—';
+    $('stat-pf').textContent = s.games ? s.pointsFor : '—';
+    $('stat-pa').textContent = s.games ? s.pointsAgainst : '—';
+    $('stat-pickles').textContent = s.games ? `${s.picklesDealt}–${s.picklesEaten}` : '—';
+    const bp = s.bestPartner;
+    if (bp && bp.wins > 0) {
+      $('stat-partner').innerHTML = `Best partner: <strong>${bp.name}</strong> — ${bp.wins} win${bp.wins === 1 ? '' : 's'} together in ${bp.games} game${bp.games === 1 ? '' : 's'}`;
+      $('stat-partner-row').classList.remove('hidden');
+    } else {
+      $('stat-partner-row').classList.add('hidden');
+    }
   }
   renderGames();
   renderGraph();

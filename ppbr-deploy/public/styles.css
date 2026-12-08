@@ -122,10 +122,10 @@ button, .tile { touch-action: manipulation; }
 .rating-big.dim { color: #7a8a7f; }
 .trend-row { display: flex; gap: 12px; margin-top: 10px; }
 .trend-box { flex: 1; text-align: center; font-weight: 700; font-size: 15px; }
-.stats-row { display: flex; gap: 8px; margin-top: 12px; }
-.stat-box { flex: 1; background: #f2f7f3; border-radius: 12px; padding: 8px 2px; text-align: center; }
-.stat-num { font-size: 19px; font-weight: 800; color: var(--green-dark); }
-.stat-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-top: 2px; }
+.stats-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 15px; }
+.stats-table th { background: #f2f7f3; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; padding: 6px 2px; border: 1px solid #dfe8e1; }
+.stats-table td { text-align: center; font-weight: 800; color: var(--green-dark); padding: 7px 2px; border: 1px solid #dfe8e1; }
+.stats-table td.stat-partner { text-align: left; font-weight: 600; font-size: 13px; color: var(--ink); padding: 7px 8px; }
 .trend-label { display: block; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
 .up { color: var(--green); }
 .down { color: var(--red); }
