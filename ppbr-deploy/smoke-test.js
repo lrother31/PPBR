@@ -195,6 +195,30 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const veto2 = await req('POST', `/api/games/${gameId}/veto`, { playerId: larry.id });
     check('second veto rejected (already voided)', veto2.status === 400);
 
+    // 8a2. ↩ Undo the veto: only the player who cast it, within 24h of the
+    // veto; restores all four ratings and gamesPlayed exactly.
+    const gvV = (await req('GET', `/api/players/${adds[0].id}/games`)).json.games.find(g => g.id === gameId);
+    check('voided game offers canUnveto to the vetoer', !!gvV && gvV.canUnveto === true);
+    const gvL = (await req('GET', `/api/players/${larry.id}/games`)).json.games.find(g => g.id === gameId);
+    check('voided game does NOT offer canUnveto to another player', !!gvL && gvL.canUnveto === false);
+    const unBad = await req('POST', `/api/games/${gameId}/unveto`, { playerId: larry.id });
+    check('unveto by a non-vetoer rejected', unBad.status === 403);
+    const un = await req('POST', `/api/games/${gameId}/unveto`, { playerId: adds[0].id });
+    check('unveto by the vetoer succeeds', un.status === 200 && un.json.game.status === 'counted');
+    let allRestored = true;
+    for (const p of [larry, ...adds]) {
+      const now = (await req('GET', `/api/players/${p.id}`)).json.player;
+      if (Math.abs(now.ppbr - afterGame[p.id]) > 0.0005 || now.gamesPlayed !== 1) allRestored = false;
+    }
+    check('unveto restored all four ratings and gamesPlayed', allRestored);
+    const histU = await req('GET', `/api/players/${larry.id}/history`);
+    check('veto restore is in the rating history', histU.json.history.some(r => r.type === 'veto_restore' && r.gameId === gameId));
+    const un2 = await req('POST', `/api/games/${gameId}/unveto`, { playerId: adds[0].id });
+    check('second unveto rejected (game not voided)', un2.status === 400);
+    const reVeto = await req('POST', `/api/games/${gameId}/veto`, { playerId: adds[0].id });
+    check('re-veto after unveto works (voided state restored for later checks)',
+      reVeto.status === 200 && reVeto.json.game.status === 'voided');
+
     // 8b. After the veto, the day's Surge is wiped out (net back to zero)
     const surge2 = await req('GET', `/api/crews/${crewId}`);
     check('surge: vetoed day has no mover', (surge2.json.dailyMovers || []).length === 0);

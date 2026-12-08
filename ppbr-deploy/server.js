@@ -298,7 +298,7 @@ app.get('/api/crews/:id', (req, res) => {
   const cutoff30 = phxDay(new Date(Date.now() - 29 * 86400000).toISOString()); // award-history window
   const memberIds = new Set(roster.map(r => r.id));
   const hist = db.prepare(
-    "SELECT player_id, game_id, type, ppbr_before, ppbr_after, created_at FROM rating_history WHERE type IN ('game', 'veto_reversal') ORDER BY created_at ASC, id ASC"
+    "SELECT player_id, game_id, type, ppbr_before, ppbr_after, created_at FROM rating_history WHERE type IN ('game', 'veto_reversal', 'veto_restore') ORDER BY created_at ASC, id ASC"
   ).all();
   const byDay = new Map();
   for (const h of hist) {
@@ -561,9 +561,13 @@ function gameView(g, viewerId) {
     scoreA: g.score_a, scoreB: g.score_b,
     submittedBy: g.submitted_by, status: g.status,
     voidedBy: g.voided_by, voidedByName: g.voided_by ? name(g.voided_by) : null,
+    voidedAt: g.voided_at || null,
+    unvetoExpiresAt: g.voided_at ? new Date(new Date(g.voided_at).getTime() + VETO_WINDOW_MS).toISOString() : null,
     createdAt: g.created_at, vetoExpiresAt: expiresAt,
     myDelta: move ? move.delta : null,
     canVeto: g.status === 'counted' && isPlayer && Date.now() < new Date(expiresAt).getTime(),
+    canUnveto: g.status === 'voided' && viewerId === g.voided_by && !!g.voided_at &&
+      Date.now() < new Date(g.voided_at).getTime() + VETO_WINDOW_MS,
   };
 }
 
@@ -643,6 +647,36 @@ app.post('/api/games/:id/veto', (req, res) => {
     db.prepare("UPDATE games SET status = 'voided', voided_by = ?, voided_at = ? WHERE id = ?").run(p.id, ts, g.id);
     db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(g.crew_id, p.id, 'veto', `${p.name} voided game #${g.id} ("Don't count this game") — ratings reversed for all four players`, ts);
+  });
+  const updated = db.prepare('SELECT * FROM games WHERE id = ?').get(g.id);
+  res.json({ game: gameView(updated, p.id) });
+});
+
+/* Undo a veto: only the player who cast it, within 24 hours of the veto.
+   Re-applies the game's stored moves exactly and flips it back to counted. */
+app.post('/api/games/:id/unveto', (req, res) => {
+  const g = db.prepare('SELECT * FROM games WHERE id = ?').get(Number(req.params.id));
+  if (!g) return bad(res, 404, 'Game not found.');
+  const { playerId } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p) return bad(res, 404, 'Player not found.');
+  if (g.status !== 'voided') return bad(res, 400, 'This game is not voided.');
+  if (g.voided_by !== p.id) return bad(res, 403, 'Only the player who voided this game can undo the veto.');
+  const expires = new Date(g.voided_at).getTime() + VETO_WINDOW_MS;
+  if (Date.now() > expires) return bad(res, 400, 'The 24-hour window to undo this veto has closed.');
+  const ts = nowIso();
+  tx(() => {
+    const moves = db.prepare('SELECT * FROM game_moves WHERE game_id = ?').all(g.id);
+    for (const m of moves) {
+      const pl = getPlayer(m.player_id);
+      const after = round3(pl.ppbr + m.delta);
+      db.prepare('UPDATE players SET ppbr = ?, games_played = games_played + 1 WHERE id = ?').run(after, pl.id);
+      db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(pl.id, g.id, 'veto_restore', pl.ppbr, after, `Game #${g.id} veto undone by ${p.name} — rating change restored`, ts);
+    }
+    db.prepare("UPDATE games SET status = 'counted', voided_by = NULL, voided_at = NULL WHERE id = ?").run(g.id);
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(g.crew_id, p.id, 'unveto', `${p.name} undid the veto on game #${g.id} — the game counts again, ratings restored for all four players`, ts);
   });
   const updated = db.prepare('SELECT * FROM games WHERE id = ?').get(g.id);
   res.json({ game: gameView(updated, p.id) });
