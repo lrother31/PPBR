@@ -169,6 +169,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('stats: no pickles yet, best partner is the game partner with 1 win',
       stW.picklesDealt === 0 && stW.picklesEaten === 0 &&
       !!stW.bestPartner && stW.bestPartner.name === adds[1].name && stW.bestPartner.wins === 1 && stW.bestPartner.games === 1);
+    const otherGames = await req('GET', `/api/players/${adds[0].id}/games`);
+    check('player view: another player\'s card data and games load from their perspective',
+      !!stL && otherGames.json.games.length === 1 && otherGames.json.games[0].myDelta < 0);
 
     // history rows exist
     const hist = await req('GET', `/api/players/${larry.id}/history`);
