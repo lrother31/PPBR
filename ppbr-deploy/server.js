@@ -46,6 +46,28 @@ function trendFor(player, days) {
   return round3(player.ppbr - then);
 }
 
+/* Lifetime stats from counted games only (voided games never count):
+   record, win %, and point differential across every crew — one PPBR,
+   one stat line. */
+function statsFor(playerId) {
+  const row = db.prepare(`
+    SELECT COUNT(*) AS games,
+      COALESCE(SUM(CASE WHEN ((a1 = ? OR a2 = ?) AND score_a > score_b)
+                          OR ((b1 = ? OR b2 = ?) AND score_b > score_a) THEN 1 ELSE 0 END), 0) AS wins,
+      COALESCE(SUM(CASE WHEN a1 = ? OR a2 = ? THEN score_a ELSE score_b END), 0) AS pts_for,
+      COALESCE(SUM(CASE WHEN a1 = ? OR a2 = ? THEN score_b ELSE score_a END), 0) AS pts_against
+    FROM games
+    WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)
+  `).get(playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId, playerId);
+  const games = row.games || 0, wins = row.wins || 0;
+  return {
+    games, wins, losses: games - wins,
+    winPct: games ? round3(wins / games) : 0,
+    pointsFor: row.pts_for || 0, pointsAgainst: row.pts_against || 0,
+    pointDiff: (row.pts_for || 0) - (row.pts_against || 0),
+  };
+}
+
 function publicPlayer(p) {
   if (!p) return null;
   return {
@@ -61,6 +83,7 @@ function publicPlayer(p) {
     gamesPlayed: p.games_played,
     trend7: trendFor(p, 7),
     trend14: trendFor(p, 14),
+    stats: statsFor(p.id),
     createdAt: p.created_at,
   };
 }

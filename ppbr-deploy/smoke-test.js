@@ -156,6 +156,14 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('winners went up, losers went down',
       afterGame[larry.id] > before[larry.id] && afterGame[adds[0].id] < before[adds[0].id]);
 
+    // lifetime stats after one counted game (Larry won 11–7)
+    const stW = (await req('GET', `/api/players/${larry.id}`)).json.player.stats;
+    check('stats: winner is 1–0, 100%, +4 diff, 11–7 points',
+      !!stW && stW.wins === 1 && stW.losses === 0 && stW.winPct === 1 && stW.pointDiff === 4 && stW.pointsFor === 11 && stW.pointsAgainst === 7);
+    const stL = (await req('GET', `/api/players/${adds[0].id}`)).json.player.stats;
+    check('stats: loser is 0–1, 0%, −4 diff, 7–11 points',
+      !!stL && stL.wins === 0 && stL.losses === 1 && stL.winPct === 0 && stL.pointDiff === -4 && stL.pointsFor === 7 && stL.pointsAgainst === 11);
+
     // history rows exist
     const hist = await req('GET', `/api/players/${larry.id}/history`);
     const gameRows = hist.json.history.filter(r => r.type === 'game' && r.gameId === gameId);
@@ -188,6 +196,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       if (Math.abs(now.ppbr - before[p.id]) > 0.0005 || now.gamesPlayed !== 0) allReversed = false;
     }
     check('veto reversed all four ratings to baseline and gamesPlayed to 0', allReversed);
+    const stV = (await req('GET', `/api/players/${larry.id}`)).json.player.stats;
+    check('stats: voided game drops out of lifetime stats',
+      !!stV && stV.games === 0 && stV.wins === 0 && stV.pointsFor === 0 && stV.pointDiff === 0);
     const hist2 = await req('GET', `/api/players/${larry.id}/history`);
     check('veto reversal is in the rating history', hist2.json.history.some(r => r.type === 'veto_reversal' && r.gameId === gameId));
     const crewAct = await req('GET', `/api/crews/${crewId}`);
