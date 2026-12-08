@@ -339,13 +339,42 @@ function rosterOthers() {
   return crewDetail.roster.filter(p => p.id !== me.id && p.name.toLowerCase().includes(q));
 }
 
+/* Tile labels: first name alone — unless two players in the crew share a
+   first name, in which case the last name is spelled out letter by letter
+   (starting with its first letter) until the labels differ: Chris Ho vs
+   Chris Ha, never two identical "Chris H" tiles. */
+let tileLabelMap = new Map();
+function tileLabels(players) {
+  const labels = new Map(players.map(p => [p.id, p.firstName]));
+  const lastName = (p) => { const parts = p.name.trim().split(/\s+/); return parts.length > 1 ? parts[parts.length - 1] : ''; };
+  const groups = new Map();
+  for (const p of players) {
+    const key = p.firstName.toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const maxLen = Math.max(...group.map(p => lastName(p).length));
+    if (!maxLen) continue;
+    for (let n = 1; n <= maxLen; n++) {
+      const ls = group.map(p => `${p.firstName} ${lastName(p).slice(0, n)}`);
+      if (new Set(ls).size === group.length || n === maxLen) {
+        group.forEach((p, i) => labels.set(p.id, ls[i]));
+        break;
+      }
+    }
+  }
+  return labels;
+}
+
 function tileFor(p, role) {
   const b = document.createElement('button');
   b.className = 'tile';
   let badge = '';
   if (picks.partner === p.id) { b.classList.add('selected-partner'); badge = '<span class="badge role-partner">PARTNER</span>'; }
   if (picks.opps.includes(p.id)) { b.classList.add('selected-opp'); badge = `<span class="badge role-opp">OPPONENT ${picks.opps.indexOf(p.id) + 1}</span>`; }
-  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${p.firstName}</div><div class="tile-ppbr">PPBR ${fmt(p.ppbr)}</div>${badge}`;
+  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${tileLabelMap.get(p.id) || p.firstName}</div><div class="tile-ppbr">PPBR ${fmt(p.ppbr)}</div>${badge}`;
   b.onclick = () => pickPlayer(p.id, role);
   return b;
 }
@@ -384,6 +413,7 @@ function renderLog() {
     return;
   }
   slotText();
+  tileLabelMap = tileLabels(crewDetail.roster);
   const others = rosterOthers();
   if (!others.length) {
     partnerTiles.innerHTML = '<p class="muted">No other players yet — quick-add someone below, or invite the crew from the Crew tab.</p>';
