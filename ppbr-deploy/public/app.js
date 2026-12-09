@@ -1463,6 +1463,11 @@ function wireEvents() {
     body.classList.toggle('hidden');
     $('awhist-chev').textContent = body.classList.contains('hidden') ? '▸' : '▾';
   });
+  $('invite-toggle').addEventListener('click', () => {
+    const body = $('invite-body');
+    body.classList.toggle('hidden');
+    $('invite-chev').textContent = body.classList.contains('hidden') ? '▸' : '▾';
+  });
   $('rebaseline-toggle').addEventListener('click', () => {
     const body = $('rebaseline-body');
     body.classList.toggle('hidden');
