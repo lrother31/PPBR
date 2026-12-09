@@ -681,11 +681,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       appJsRes.text.includes("$('awhist-toggle')") &&
       !homeHtml.includes('-recent') &&
       homeHtml.indexOf('⚡ Quick Add') < homeHtml.indexOf('data-award-card="pimp"') &&
-      homeHtml.indexOf('✉️ Invite a new player') < homeHtml.indexOf('data-award-card="pimp"'));
+      homeHtml.indexOf('➕ Invite a new player') < homeHtml.indexOf('data-award-card="pimp"') &&
+      homeHtml.includes('id="invite-toggle"') && homeHtml.includes('id="invite-body"') &&
+      appJsRes.text.includes("$('invite-toggle')"));
     check('No create-a-card-for-someone-else UI (Add a regular + courtside quick-add gone; existing-cardholder adds stay)',
       !homeHtml.includes('Add a regular') && !homeHtml.includes('id="qa-add"') && !homeHtml.includes('id="ar-add"') &&
       !homeHtml.includes('quickadd') && !appJsRes.text.includes('quickadd') &&
-      homeHtml.includes('⚡ Quick Add') && homeHtml.includes('✉️ Invite a new player') && appJsRes.text.includes('add-member'));
+      homeHtml.includes('⚡ Quick Add') && homeHtml.includes('➕ Invite a new player') && appJsRes.text.includes('add-member'));
     check('Player card meta shows join date + games (no crew list)',
       appJsRes.text.includes('fmtDate') && appJsRes.text.includes('Joined ${fmtDate(me.createdAt)}') &&
       appJsRes.text.includes('Joined ${fmtDate(p.createdAt)}') && !appJsRes.text.includes('crewNames} •'));
