@@ -236,30 +236,6 @@ app.get('/api/players/directory', (req, res) => {
   res.json({ results: picked.map(p => ({ ...publicPlayer(p), crews: crewMap.get(p.id) || [] })) });
 });
 
-/* Name search across the requester's own crews — powers the "Add from your
-   other crews" picker. Prefix matches (first or last name) rank first, then
-   substring matches. Only players who share a crew with the requester are
-   visible, matching the app's crew-only visibility rule. */
-app.get('/api/players/search', (req, res) => {
-  const meP = getPlayer(Number(req.query.by));
-  if (!meP || meP.removed_at) return bad(res, 404, 'Player not found.');
-  const q = String(req.query.q || '').trim().toLowerCase();
-  if (q.length < 1) return res.json({ results: [] });
-  const rows = db.prepare(`
-    SELECT DISTINCT p.* FROM players p
-    JOIN crew_members m ON m.player_id = p.id
-    WHERE m.crew_id IN (SELECT crew_id FROM crew_members WHERE player_id = ?)
-      AND p.removed_at IS NULL
-    ORDER BY p.name ASC`).all(meP.id);
-  const starts = [], contains = [];
-  for (const p of rows) {
-    const name = p.name.toLowerCase();
-    if (name.startsWith(q) || name.split(/\s+/).some(w => w.startsWith(q))) starts.push(p);
-    else if (name.includes(q)) contains.push(p);
-  }
-  res.json({ results: [...starts, ...contains].slice(0, 8).map(publicPlayer) });
-});
-
 app.get('/api/players/:id', (req, res) => {
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
@@ -882,86 +858,6 @@ app.get('/api/crews/:id', (req, res) => {
   }
 
   res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
-});
-
-// Courtside quick-add: put a player in this crew, WITH their phone number on
-// the card so Welcome back can reclaim it later (no more phoneless duplicates).
-// Duplicate prevention, in order:
-//  1. the phone number already has a card anywhere -> use THAT card, crew it up;
-//  2. same name (case-insensitive) already in the crew -> reuse that card and
-//     attach the number if the card doesn't have one yet;
-//  3. otherwise create a brand-new card carrying the phone.
-app.post('/api/crews/:id/quickadd', (req, res) => {
-  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
-  if (!crew) return bad(res, 404, 'Crew not found.');
-  const { name, officialDupr, phone } = req.body || {};
-  if (!name || !String(name).trim()) return bad(res, 400, 'Enter the player\'s name.');
-  if (!validDupr(officialDupr)) return bad(res, 400, 'Enter their current rating (a number like 3.85).');
-  if (phoneDigits(phone).length < 7) return bad(res, 400, 'Enter their phone number — it\'s how they\'ll get into their card from Welcome back, and it stops duplicate cards.');
-  const clean = String(name).trim();
-  const wantDigits = phoneDigits(phone);
-  const byPhone = db.prepare('SELECT * FROM players WHERE phone IS NOT NULL').all()
-    .find(p => phoneDigits(p.phone) === wantDigits);
-  if (byPhone) {
-    const member = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, byPhone.id);
-    if (!member) {
-      const ts = nowIso();
-      db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, byPhone.id, ts);
-      db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(crew.id, byPhone.id, 'join', `${byPhone.name} was added to ${crew.name}`, ts);
-    }
-    return res.json({ player: publicPlayer(getPlayer(byPhone.id)), existing: true, matchedByPhone: true });
-  }
-  const dup = db.prepare(`
-    SELECT p.* FROM players p JOIN crew_members m ON m.player_id = p.id
-    WHERE m.crew_id = ? AND LOWER(p.name) = LOWER(?)`).get(crew.id, clean);
-  if (dup) {
-    if (!dup.phone) db.prepare('UPDATE players SET phone = ? WHERE id = ?').run(String(phone).trim(), dup.id);
-    return res.json({ player: publicPlayer(getPlayer(dup.id)), existing: true });
-  }
-  const dupr = round3(Number(officialDupr));
-  const ts = nowIso();
-  const id = tx(() => {
-    const info = db.prepare(
-      'INSERT INTO players (name, official_dupr, phone, ppbr, baseline_ppbr, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(clean, dupr, String(phone).trim(), dupr, dupr, ts);
-    const pid = Number(info.lastInsertRowid);
-    db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, NULL, ?, NULL, ?, ?, ?)')
-      .run(pid, 'baseline', dupr, 'Starting baseline from self-reported rating (added courtside)', ts);
-    db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, pid, ts);
-    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(crew.id, pid, 'join', `${clean} was added to ${crew.name}`, ts);
-    return pid;
-  });
-  res.status(201).json({ player: publicPlayer(getPlayer(id)), existing: false });
-});
-
-/* Add an EXISTING player (found via the name search) to a crew. The adder
-   must belong to the target crew, and the added player must share a crew
-   with the adder — nobody can pull in strangers. No phone needed: they
-   already have a card. */
-app.post('/api/crews/:id/add-member', (req, res) => {
-  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
-  if (!crew) return bad(res, 404, 'Crew not found.');
-  if (crew.ended_at) return bad(res, 400, 'This sesh has ended — no new members can be added.');
-  const { playerId, memberId } = req.body || {};
-  const adder = getPlayer(Number(playerId));
-  if (!adder || adder.removed_at) return bad(res, 404, 'Player not found.');
-  const member = getPlayer(Number(memberId));
-  if (!member || member.removed_at) return bad(res, 404, 'That player no longer has a card.');
-  const adderIn = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, adder.id);
-  if (!adderIn) return bad(res, 403, 'You are not a member of this crew.');
-  const existing = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, member.id);
-  if (existing) return res.json({ player: publicPlayer(member), alreadyMember: true });
-  // Directory-era rule (Dec 9, 2026): the Players tab makes every
-  // cardholder findable, so a crew member can add ANY cardholder to a
-  // crew they belong to — no shared-crew requirement anymore. The
-  // adder must still be a member of the target crew (checked above).
-  const ts = nowIso();
-  db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, member.id, ts);
-  db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(crew.id, member.id, 'join', `${member.name} was added to ${crew.name} by ${adder.name}`, ts);
-  res.status(201).json({ player: publicPlayer(member), alreadyMember: false });
 });
 
 /* ---------------- check-in ---------------- */
