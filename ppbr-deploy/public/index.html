@@ -80,6 +80,7 @@
   <!-- ======================= HOME ======================= -->
   <section id="view-home" class="view hidden">
     <div class="card mycard">
+      <div id="my-belt" class="belt-badge"></div>
       <div class="mycard-top">
         <button id="my-avatar" class="avatar-btn" title="Tap to add or change your photo"></button>
         <div class="mycard-id">
@@ -108,6 +109,7 @@
           <tr id="stat-partner-row" class="hidden"><td class="stat-partner" colspan="7" id="stat-partner"></td></tr>
         </tbody>
       </table>
+      <p id="my-next-belt" class="next-belt"></p>
       <p class="framing">PPI is calculated using our signature formula — purpose-built for pickup pickleball: random partners, mixed levels, whoever shows up.</p>
       <button id="btn-explainer" class="btn linklike">How is PPI calculated? →</button>
       <div><button id="btn-why" class="btn linklike">Why does PPI exist? →</button></div>
@@ -186,6 +188,15 @@
       <p>Like the established systems, PPI moves new players faster: your first handful of games count extra, and the movement settles down as you pile up games (back to normal around 15–30 games, slower after that). No single game can move you more than a small capped step.</p>
       <p class="muted"><em>Why: in established ratings, the ramp settles a new rating. Here it matters even more — your PPI starts from a rating you report yourself, and that number might be rounded, stale, or a little optimistic. The early games are the correction window: they pull your PPI to where your play actually is, fast, before the rating firms up.</em></p>
       <p>Your PPI still starts from your self-reported rating and lives on the same familiar scale — a 4.0 here means roughly a 4.0 anywhere. And PPI is unofficial: games logged here never affect any official rating in any way.</p>
+      <h3>Pickle Ninja belts</h3>
+      <p>Every card wears a ninja in the top-right corner, and the color of his headband is your belt — earned purely by games logged. The belt doesn't grade your rating; it shows how much pickleball stands behind it. The more games behind a number, the more you can trust it.</p>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#f5f5f5" stroke="#b5b5b5"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#f5f5f5" stroke="#b5b5b5"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>White Belt — 1+ games.</strong> Just stepped on the mat. That rating is still warm-up swings — don't bet lunch on it.</p></div>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#f2c230" stroke="#b8912a"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#f2c230" stroke="#b8912a"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>Yellow Belt — 10+ games.</strong> Footwork's coming along. The number is starting to mean something.</p></div>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#ef7d1a" stroke="#b85a0e"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#ef7d1a" stroke="#b85a0e"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>Orange Belt — 30+ games.</strong> Now we're playing. This rating has seen some things.</p></div>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#2e9e5b" stroke="#1e6e3e"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#2e9e5b" stroke="#1e6e3e"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>Green Belt — 50+ games.</strong> Solid. Fifty games don't lie — this is who they are. Mostly.</p></div>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#2470c2" stroke="#174e86"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#2470c2" stroke="#174e86"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>Blue Belt — 100+ games.</strong> A hundred games in. This rating is basically carved in wood.</p></div>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#7a4a21" stroke="#54300f"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#7a4a21" stroke="#54300f"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>Brown Belt — 175+ games.</strong> One step from the top. Nobody lucks into 175 games.</p></div>
+      <div class="belt-legend-row"><span class="belt-legend-face"><svg width="30" height="30" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="#1c1c1e" stroke="#d4af37"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="#1c1c1e" stroke="#d4af37"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg></span><p><strong>Black Belt — 250+ games.</strong> Dojo master. The rating is the rating. Bow when they walk in.</p></div>
       <button id="btn-why-from-explainer" class="btn linklike">Why does PPI exist? →</button>
     </div>
   </section>
@@ -215,6 +226,7 @@
   <section id="view-player" class="view hidden">
     <button id="btn-back-crew" class="btn">← Back to crew</button>
     <div class="card" style="margin-top:10px">
+      <div id="pv-belt" class="belt-badge"></div>
       <div class="mycard-top">
         <div id="pv-avatar" class="avatar-btn" style="cursor:default"></div>
         <div class="mycard-id">
