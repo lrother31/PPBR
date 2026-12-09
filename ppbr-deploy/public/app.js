@@ -1541,15 +1541,6 @@ function wireEvents() {
 
   $('btn-back-crew').addEventListener('click', () => switchView(playerBackView));
 
-  $('btn-checkin').addEventListener('click', async () => {
-    if (!currentCrew()) { toast('Join a crew first.'); return; }
-    try {
-      await api('/api/checkins', { method: 'POST', body: { playerId: me.id, crewId: currentCrew().id, venue: 'Life Time – Ocotillo' } });
-      $('checkin-msg').textContent = 'Checked in at Life Time – Ocotillo. Your crew can see you\'re here.';
-      await refreshAll();
-    } catch (e) { toast(e.message); }
-  });
-
   $('btn-explainer').addEventListener('click', () => switchView('explainer'));
   $('btn-explainer-back').addEventListener('click', () => switchView('home'));
   $('btn-why').addEventListener('click', () => switchView('why'));
@@ -1557,15 +1548,7 @@ function wireEvents() {
   $('btn-why-from-explainer').addEventListener('click', () => switchView('why'));
   $('btn-explainer-from-why').addEventListener('click', () => switchView('explainer'));
 
-  $('btn-share-trend').addEventListener('click', () => {
-    const arrow = (v) => v > 0.0005 ? `▲ +${fmt(v)}` : v < -0.0005 ? `▼ ${fmt(v)}` : '→ 0.00';
-    const text =
-      `🏓 My PPI trend — ${me.name}\n` +
-      `PPI ${fmt(me.ppbr)} (self-reported rating ${fmt(me.officialDupr)})\n` +
-      `Last 7 days: ${arrow(me.trend7)} • Last 14 days: ${arrow(me.trend14)}\n` +
-      `PPI is the unofficial Pickup Pickleball Index — a pickup-first rating built on widely recognized rating principles.`;
-    shareText(text);
-  });
+
 
   $('btn-rebaseline').addEventListener('click', async () => {
     const msg = $('rb-msg');
