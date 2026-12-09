@@ -80,6 +80,41 @@ function avatarHtml(p, cls = '') {
   if (p.photo) return `<img class="${cls}" src="${p.photo}" alt="${p.firstName}">`;
   return `<div class="tile-initials ${cls}">${initials(p.name)}</div>`;
 }
+
+/* ---- Pickle Ninja belts: a games-logged badge, NOT a reliability score.
+   The ninja face in the card's top-right corner wears a headband in the
+   player's belt color; the belt is earned purely by counted games logged.
+   (Larry's pick, Dec 9, 2026: the N1 hooded-ninja face, face alone; the
+   percentage ring idea was rejected.) ---- */
+const BELTS = [
+  { name: 'White Belt', color: '#f5f5f5', trim: '#b5b5b5', at: 0 },
+  { name: 'Yellow Belt', color: '#f2c230', trim: '#b8912a', at: 10 },
+  { name: 'Orange Belt', color: '#ef7d1a', trim: '#b85a0e', at: 30 },
+  { name: 'Green Belt', color: '#2e9e5b', trim: '#1e6e3e', at: 50 },
+  { name: 'Blue Belt', color: '#2470c2', trim: '#174e86', at: 100 },
+  { name: 'Brown Belt', color: '#7a4a21', trim: '#54300f', at: 175 },
+  { name: 'Black Belt', color: '#1c1c1e', trim: '#d4af37', at: 250 },
+];
+function beltFor(games) {
+  let b = BELTS[0];
+  for (const t of BELTS) if (games >= t.at) b = t;
+  return b;
+}
+function nextBelt(games) {
+  for (const t of BELTS) if (games < t.at) return t;
+  return null;
+}
+function ninjaSvg(belt, size) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#2b2b30"/><ellipse cx="24" cy="27" rx="14" ry="10.5" fill="#f0c297"/><rect x="9" y="13" width="30" height="7" rx="3" fill="${belt.color}" stroke="${belt.trim}"/><path d="M39 15 L47 11 L45 19 L39 19 Z" fill="${belt.color}" stroke="${belt.trim}"/><ellipse cx="18.5" cy="26" rx="2.2" ry="2.8" fill="#222"/><ellipse cx="29.5" cy="26" rx="2.2" ry="2.8" fill="#222"/></svg>`;
+}
+function beltBadgeHtml(p) {
+  const b = beltFor(p.gamesPlayed);
+  return `${ninjaSvg(b, 58)}<div class="belt-name">${b.name.toUpperCase()}</div><div class="belt-games">${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'} logged</div>`;
+}
+function beltMiniHtml(p) {
+  const b = beltFor(p.gamesPlayed);
+  return `<div class="belt-mini" title="${b.name} — ${p.gamesPlayed} games logged">${ninjaSvg(b, 26)}</div>`;
+}
 let selectedCrewId = Number(localStorage.getItem('ppbr_crew_id')) || null;
 function currentCrew() { return myCrews.find(c => c.id === selectedCrewId) || myCrews[0] || null; }
 async function selectCrew(id) {
@@ -180,7 +215,12 @@ function renderHome() {
     ? `<img src="${me.photo}" alt="Your photo">`
     : `<span class="initials">${initials(me.name)}</span>`;
   $('my-name').textContent = me.name;
-  $('my-meta').textContent = `Joined ${fmtDate(me.createdAt)} • ${me.gamesPlayed} game${me.gamesPlayed === 1 ? '' : 's'} logged`;
+  $('my-meta').textContent = `Joined ${fmtDate(me.createdAt)}`;
+  $('my-belt').innerHTML = beltBadgeHtml(me);
+  const nb = nextBelt(me.gamesPlayed);
+  $('my-next-belt').innerHTML = nb
+    ? `Next belt: <strong>${nb.name}</strong> at ${nb.at} games — ${nb.at - me.gamesPlayed} to go. The headband changes color when you level up.`
+    : `<strong>Black Belt</strong> — top of the ladder. The rating is the rating.`;
   $('my-ppbr').textContent = fmt(me.ppbr);
   $('my-dupr').textContent = fmt(me.officialDupr);
   $('trend7').innerHTML = trendHtml(me.trend7);
@@ -992,6 +1032,7 @@ function renderCrew() {
         <div class="roster-ppbr">${fmt(p.ppbr)}</div>
         <div class="small" style="text-align:right">7d ${trendHtml(p.trend7)} · 14d ${trendHtml(p.trend14)}</div>
       </div>
+      ${beltMiniHtml(p)}
       <div class="chev">›</div>`;
     row.onclick = () => openPlayer(p.id, p);
     wrap.appendChild(row);
@@ -1021,7 +1062,8 @@ function renderPlayerView(p, games, crews) {
     ? `<img src="${p.photo}" alt="">`
     : `<span class="initials">${initials(p.name)}</span>`;
   $('pv-name').textContent = p.name;
-  $('pv-meta').textContent = `Joined ${fmtDate(p.createdAt)} • ${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'} logged`;
+  $('pv-meta').textContent = `Joined ${fmtDate(p.createdAt)}`;
+  $('pv-belt').innerHTML = beltBadgeHtml(p);
   $('pv-ppbr').textContent = fmt(p.ppbr);
   $('pv-dupr').textContent = fmt(p.officialDupr);
   $('pv-trend7').innerHTML = trendHtml(p.trend7);
@@ -1199,7 +1241,8 @@ async function renderDirectory() {
       <div class="roster-info">
         <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
         <div class="muted small">PPI ${fmt(p.ppbr)} • ${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'}${p.crews && p.crews.length ? ` • ${p.crews.join(', ')}` : ' • no crew yet'}</div>
-      </div>`;
+      </div>
+      ${beltMiniHtml(p)}`;
     row.addEventListener('click', () => openPlayer(p.id, p, 'players'));
     box.appendChild(row);
   }
