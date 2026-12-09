@@ -468,6 +468,26 @@ app.delete('/api/crews/:id', (req, res) => {
   res.json({ deleted: true });
 });
 
+/* Leave a crew or sesh: drops it from the player's list and roster. Games
+   already logged there stay in the record and nobody's PPI moves — the
+   same philosophy as removing your card. Rejoin anytime via the join
+   code/link, or by being re-added from another shared crew. */
+app.post('/api/crews/:id/leave', (req, res) => {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return bad(res, 404, 'Crew not found.');
+  const { playerId } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  const member = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, p.id);
+  if (!member) return bad(res, 400, "You're not a member of this crew.");
+  tx(() => {
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(crew.id, p.id, 'join', `${p.name} left the ${crew.kind === 'sesh' ? 'sesh' : 'crew'}`, nowIso());
+    db.prepare('DELETE FROM crew_members WHERE crew_id = ? AND player_id = ?').run(crew.id, p.id);
+  });
+  res.json({ left: true, crews: playerCrews(p.id) });
+});
+
 app.post('/api/crews/join', (req, res) => {
   const { playerId, code } = req.body || {};
   const p = getPlayer(Number(playerId));

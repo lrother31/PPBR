@@ -471,6 +471,23 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('crews: creator deletes an empty crew and it is gone',
       delOk.status === 200 && delOk.json.deleted === true && delGone.status === 404 &&
       !larryCrewsAfterDel.some(c => c.id === delCrewId));
+    // Leave a crew: membership ends, games and PPI untouched.
+    const ccLeave = await req('POST', '/api/crews', { playerId: larry.id, name: 'Leave Test Crew', kind: 'crew' });
+    const leaveCrewId = ccLeave.json.crew.id;
+    await req('POST', '/api/crews/join', { playerId: adds[0].id, code: ccLeave.json.crew.joinCode });
+    const leaveNotMember = await req('POST', `/api/crews/${leaveCrewId}/leave`, { playerId: fourth.id });
+    check('crews: a non-member cannot leave a crew', leaveNotMember.status === 400);
+    const ppiBeforeLeave = (await req('GET', `/api/players/${adds[0].id}`)).json.player.ppbr;
+    const leaveOk = await req('POST', `/api/crews/${leaveCrewId}/leave`, { playerId: adds[0].id });
+    const leaverCrews = (await req('GET', `/api/players/${adds[0].id}`)).json.crews || [];
+    const leaveView = await req('GET', `/api/crews/${leaveCrewId}`);
+    const ppiAfterLeave = (await req('GET', `/api/players/${adds[0].id}`)).json.player.ppbr;
+    check('crews: leaving drops the crew from your list and roster, PPI unchanged',
+      leaveOk.status === 200 && leaveOk.json.left === true &&
+      !leaverCrews.some(c => c.id === leaveCrewId) &&
+      !(leaveView.json.roster || []).some(p => p.id === adds[0].id) &&
+      (leaveView.json.roster || []).some(p => p.id === larry.id) &&
+      Math.abs(ppiAfterLeave - ppiBeforeLeave) < 0.0005);
 
     // Member picker: search your other crews by name, tap to add.
     const freshId = ccFresh.json.crew.id;
