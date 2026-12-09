@@ -210,6 +210,7 @@
           <tr id="pv-stat-partner-row" class="hidden"><td class="stat-partner" colspan="7" id="pv-stat-partner"></td></tr>
         </tbody>
       </table>
+      <div id="pv-add"></div>
     </div>
 
     <div class="card">
@@ -399,12 +400,39 @@
       <div id="award-history"></div>
     </div>
   </section>
+
+  <!-- ======================= PLAYERS ======================= -->
+  <section id="view-players" class="view hidden">
+    <div class="card">
+      <h2>Find a player</h2>
+      <p class="muted small">Everyone with a PPI card is listed here. Search by name, tap someone to see their card, and add them to one of your crews.</p>
+      <label>Search by name <input id="dir-query" type="text" placeholder="Start typing a name…" autocomplete="off"></label>
+      <div id="dir-results"></div>
+      <p id="dir-msg" class="muted small"></p>
+    </div>
+
+    <div class="card invite-card">
+      <h2>Invite someone to PPI</h2>
+      <p class="muted">Scan the QR code or share the link — it opens the general sign-up page. They create their own player card; <strong>no crew needed to join</strong>. Afterwards you can add them to a crew from this tab.</p>
+      <img id="dir-invite-qr" class="qr" alt="QR code for the PPI sign-up link">
+      <div class="join-code-big" id="dir-invite-link" style="font-size:15px; word-break:break-all"></div>
+      <div class="row gap">
+        <button id="btn-copy-join-link" class="btn">Copy sign-up link</button>
+        <button id="btn-share-join" class="btn primary">Share invite</button>
+      </div>
+      <p id="dir-invite-msg" class="muted small"></p>
+      <div class="disclaimer small">
+        New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only your starting baseline.
+      </div>
+    </div>
+  </section>
 </main>
 
 <nav id="tabbar" class="tabbar hidden">
   <button data-view="home" class="tab active">🏠<span>Home</span></button>
   <button data-view="log" class="tab">➕<span>Log game</span></button>
   <button data-view="crew" class="tab">👥<span>Crew</span></button>
+  <button data-view="players" class="tab">👤<span>Players</span></button>
 </nav>
 
 <!-- ======================= PHOTO EDITOR ======================= -->
