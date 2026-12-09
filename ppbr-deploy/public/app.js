@@ -67,6 +67,10 @@ function initials(name) {
   return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 }
 function fmt(n) { return Number(n).toFixed(2); }
+function fmtDate(iso) {
+  if (!iso) return '';
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
 function trendHtml(v) {
   if (v > 0.0005) return `<span class="up">▲ +${fmt(v)}</span>`;
   if (v < -0.0005) return `<span class="down">▼ ${fmt(v)}</span>`;
@@ -177,8 +181,7 @@ function renderHome() {
     ? `<img src="${me.photo}" alt="Your photo">`
     : `<span class="initials">${initials(me.name)}</span>`;
   $('my-name').textContent = me.name;
-  const crewNames = myCrews.map(c => c.name).join(', ') || 'No crew yet — join with a code on the Crew tab';
-  $('my-meta').textContent = `${crewNames} • ${me.gamesPlayed} game${me.gamesPlayed === 1 ? '' : 's'} logged`;
+  $('my-meta').textContent = `Joined ${fmtDate(me.createdAt)} • ${me.gamesPlayed} game${me.gamesPlayed === 1 ? '' : 's'} logged`;
   $('my-ppbr').textContent = fmt(me.ppbr);
   $('my-dupr').textContent = fmt(me.officialDupr);
   $('trend7').innerHTML = trendHtml(me.trend7);
@@ -1033,8 +1036,7 @@ function renderPlayerView(p, games, crews) {
     ? `<img src="${p.photo}" alt="">`
     : `<span class="initials">${initials(p.name)}</span>`;
   $('pv-name').textContent = p.name;
-  const crewNames = crews ? crews.map(c => c.name).join(', ') : '';
-  $('pv-meta').textContent = `${crewNames ? `${crewNames} • ` : ''}${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'} logged`;
+  $('pv-meta').textContent = `Joined ${fmtDate(p.createdAt)} • ${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'} logged`;
   $('pv-ppbr').textContent = fmt(p.ppbr);
   $('pv-dupr').textContent = fmt(p.officialDupr);
   $('pv-trend7').innerHTML = trendHtml(p.trend7);
