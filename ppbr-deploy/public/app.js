@@ -614,6 +614,8 @@ function renderCrew() {
   renderMyCrews();
   const crew = currentCrew();
   if (!crew || !crewDetail) {
+    $('btn-leave-crew').classList.add('hidden');
+    $('btn-delete-crew').classList.add('hidden');
     $('invite-crew-name').textContent = 'a crew';
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet. Start one above, or enter a crew join code on the sign-up screen.</p>';
     $('activity').innerHTML = '';
@@ -634,6 +636,12 @@ function renderCrew() {
   renderAlmost();
   renderAwards();
   $('invite-crew-name').textContent = crew.name;
+  const leaveBtn = $('btn-leave-crew');
+  leaveBtn.textContent = `Leave "${crew.name}"`;
+  leaveBtn.classList.remove('hidden');
+  const delBtn = $('btn-delete-crew');
+  delBtn.textContent = `Delete "${crew.name}"`;
+  delBtn.classList.toggle('hidden', crew.createdBy !== (me && me.id));
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
   $('roster-title').textContent = `${crew.name} roster`;
@@ -1165,6 +1173,28 @@ function wireEvents() {
     const msg = $('sesh-msg');
     try {
       await api(`/api/crews/${crew.id}/end`, { method: 'POST', body: { playerId: me.id } });
+      await refreshAll();
+    } catch (e) { msg.textContent = e.message; }
+  });
+
+  $('btn-leave-crew').addEventListener('click', async () => {
+    const crew = currentCrew(); if (!crew) return;
+    if (!confirm(`Leave "${crew.name}"? It disappears from your list and you come off its roster. Your games there stay in the record and your PPI won't change — and you can rejoin anytime with the join link.`)) return;
+    const msg = $('leave-crew-msg');
+    try {
+      await api(`/api/crews/${crew.id}/leave`, { method: 'POST', body: { playerId: me.id } });
+      msg.textContent = `You left "${crew.name}".`;
+      await refreshAll();
+    } catch (e) { msg.textContent = e.message; }
+  });
+
+  $('btn-delete-crew').addEventListener('click', async () => {
+    const crew = currentCrew(); if (!crew) return;
+    if (!confirm(`Delete "${crew.name}" for everyone? This only works while no games have been logged in it.`)) return;
+    const msg = $('leave-crew-msg');
+    try {
+      await api(`/api/crews/${crew.id}`, { method: 'DELETE', body: { playerId: me.id } });
+      msg.textContent = `"${crew.name}" is deleted.`;
       await refreshAll();
     } catch (e) { msg.textContent = e.message; }
   });
