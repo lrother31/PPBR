@@ -108,10 +108,10 @@ button, .tile { touch-action: manipulation; }
 /* My card */
 .mycard { position: relative; }
 #view-player .card { position: relative; }
-.mycard-top { display: flex; align-items: center; gap: 14px; padding-right: 84px; }
+.mycard-top { display: flex; align-items: center; gap: 14px; }
 
 /* Pickle Ninja belt badge (top-right corner of the player cards) */
-.belt-badge { position: absolute; top: 12px; right: 12px; width: 78px; text-align: center; }
+.belt-badge { flex: none; margin-left: auto; width: 78px; text-align: center; }
 .belt-name { font-size: 10px; font-weight: 800; letter-spacing: .05em; margin-top: 2px; }
 .belt-games { font-size: 9.5px; color: var(--muted); }
 .belt-mini { flex: none; text-align: center; }
