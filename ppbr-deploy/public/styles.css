@@ -96,6 +96,8 @@ button, .tile { touch-action: manipulation; }
   font-size: 15px; font-weight: 700; padding: 11px 14px; border-radius: 12px; cursor: pointer;
 }
 .btn.primary { background: var(--green); border-color: var(--green); color: #fff; }
+.share-award-btn { margin-top: 10px; }
+.card.shareable { cursor: pointer; }
 .btn.big { width: 100%; font-size: 18px; padding: 15px; margin-top: 10px; }
 .btn:active { transform: scale(.98); }
 .btn.danger-ghost { border-color: #e3b6b6; color: var(--red); }

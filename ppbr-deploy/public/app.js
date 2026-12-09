@@ -541,6 +541,179 @@ function renderAlmost() {
     <div class="surge-row"><span>${dayLabel(d.date)}</span><span class="surge-row-name">${whoHtml(d.playerId, d.name)}</span><span class="almost-count" style="font-size:15px">${d.closeLosses} close loss${d.closeLosses === 1 ? '' : 'es'}</span></div>`).join('');
 }
 
+/* ---------- Share an award card as an image ----------
+   Tapping any of the five daily award cards (or its Share button) draws
+   that award onto a square canvas — photo, name, stat, crew, date — and
+   hands it to the system share sheet as a PNG, so it can go straight
+   into a group chat or any other app. Falls back to a text share, then
+   to downloading the image. */
+function awardDayLabel(dateStr, today) {
+  if (dateStr === today) return 'Today';
+  return new Date(dateStr + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+function awardShareData(kind) {
+  if (!crewDetail || !currentCrew()) return null;
+  const today = crewDetail.surgeToday;
+  const crewName = currentCrew().name;
+  const netTxt = (v) => `${v > 0 ? '+' : ''}${fmt(v)} PPI on the day`;
+  const single = (t, emoji, title, stat) => !t ? null : {
+    kind, emoji, title, crewName, dateLabel: awardDayLabel(t.date, today),
+    players: [{ id: t.playerId, name: t.name }], headline: t.name, stat, extra: '',
+  };
+  if (kind === 'pimp') {
+    const t = (crewDetail.dailyMovers || [])[0];
+    return single(t, '🏆', "Today's Pickle P.I.M.P.", t && `+${fmt(t.net)} PPI on the day • ${t.games} game${t.games === 1 ? '' : 's'} played`);
+  }
+  if (kind === 'limp') {
+    const t = (crewDetail.dailyGherkins || [])[0];
+    return single(t, '🥒', "Today's L.I.M.P. Pickle", t && `${t.losses} loss${t.losses === 1 ? '' : 'es'} • ${netTxt(t.net)}`);
+  }
+  if (kind === 'bigdill') {
+    const t = (crewDetail.dailyWinners || [])[0];
+    return single(t, '🏆', 'The Big Dill', t && `${t.wins} win${t.wins === 1 ? '' : 's'} • ${netTxt(t.net)}`);
+  }
+  if (kind === 'almost') {
+    const t = (crewDetail.dailyAlmost || [])[0];
+    return single(t, '🎬', 'One Pickle Short', t && `${t.closeLosses} close loss${t.closeLosses === 1 ? '' : 'es'} • ${netTxt(t.net)}`);
+  }
+  if (kind === 'pickled') {
+    const day = (crewDetail.dailyPickles || [])[0];
+    if (!day || !day.games || !day.games.length) return null;
+    const g = day.games[0];
+    const names = (arr) => arr.map(w => w.name).join(' & ');
+    return {
+      kind, emoji: '🥒', title: 'Got Pickled and Put Away', crewName,
+      dateLabel: awardDayLabel(day.date, today),
+      players: [...g.winners, ...g.losers].map(w => ({ id: w.id, name: w.name })),
+      headline: `${names(g.winners)} pickled ${names(g.losers)}`,
+      stat: String(g.score),
+      extra: day.games.length > 1 ? `plus ${day.games.length - 1} more pickling${day.games.length === 2 ? '' : 's'} that day` : '',
+    };
+  }
+  return null;
+}
+
+function loadShareImg(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function fitFont(x, text, maxWidth, base, weight = 800) {
+  let size = base;
+  x.font = `${weight} ${size}px system-ui, -apple-system, sans-serif`;
+  while (size > 26 && x.measureText(text).width > maxWidth) {
+    size -= 6;
+    x.font = `${weight} ${size}px system-ui, -apple-system, sans-serif`;
+  }
+}
+
+async function drawAwardImage(d) {
+  const S = 1080;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const x = c.getContext('2d');
+  const grad = x.createLinearGradient(0, 0, 0, S);
+  grad.addColorStop(0, '#166534');
+  grad.addColorStop(1, '#052e16');
+  x.fillStyle = grad;
+  x.fillRect(0, 0, S, S);
+  x.strokeStyle = 'rgba(250,204,21,.85)';
+  x.lineWidth = 10;
+  x.strokeRect(24, 24, S - 48, S - 48);
+  x.textAlign = 'center';
+  x.fillStyle = '#ffffff';
+  fitFont(x, `${d.emoji} ${d.title.toUpperCase()}`, S - 150, 72);
+  x.fillText(`${d.emoji} ${d.title.toUpperCase()}`, S / 2, 148);
+  x.fillStyle = '#facc15';
+  x.font = '600 40px system-ui, -apple-system, sans-serif';
+  x.fillText(`${d.crewName} • ${d.dateLabel}`, S / 2, 214);
+
+  const drawAvatar = async (p, cx, cy, r) => {
+    const rp = rosterPlayer(p.id);
+    const photo = (rp && rp.photo) || null;
+    const img = photo ? await loadShareImg(photo) : null;
+    x.save();
+    x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.clip();
+    if (img) {
+      const scale = Math.max((r * 2) / img.width, (r * 2) / img.height);
+      const w = img.width * scale, h = img.height * scale;
+      x.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+    } else {
+      x.fillStyle = '#facc15';
+      x.fillRect(cx - r, cy - r, r * 2, r * 2);
+      x.fillStyle = '#14532d';
+      x.font = `800 ${Math.round(r * 0.95)}px system-ui, -apple-system, sans-serif`;
+      x.textBaseline = 'middle';
+      x.fillText(initials(p.name), cx, cy + 4);
+      x.textBaseline = 'alphabetic';
+    }
+    x.restore();
+    x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2);
+    x.strokeStyle = '#facc15'; x.lineWidth = 8; x.stroke();
+  };
+  const nameLine = (players, y, base) => {
+    x.fillStyle = '#ffffff';
+    fitFont(x, players.map(p => p.name).join('  &  '), S - 120, base, 700);
+    x.fillText(players.map(p => p.name).join('  &  '), S / 2, y);
+  };
+
+  if (d.players.length === 1) {
+    await drawAvatar(d.players[0], S / 2, 472, 168);
+    nameLine(d.players, 752, 92);
+    x.fillStyle = '#facc15';
+    fitFont(x, d.stat, S - 120, 54, 700);
+    x.fillText(d.stat, S / 2, 838);
+  } else {
+    const winners = d.players.slice(0, 2), losers = d.players.slice(2);
+    await drawAvatar(winners[0], S / 2 - 128, 356, 96);
+    await drawAvatar(winners[1], S / 2 + 128, 356, 96);
+    nameLine(winners, 502, 50);
+    x.fillStyle = '#facc15';
+    fitFont(x, `PICKLED ${d.stat}`, S - 120, 88);
+    x.fillText(`PICKLED ${d.stat}`, S / 2, 618);
+    await drawAvatar(losers[0], S / 2 - 128, 726, 96);
+    await drawAvatar(losers[1], S / 2 + 128, 726, 96);
+    nameLine(losers, 872, 50);
+  }
+  x.fillStyle = 'rgba(255,255,255,.78)';
+  x.font = '600 34px system-ui, -apple-system, sans-serif';
+  x.fillText('PPI — Pickup Pickleball Index • ppbr.onrender.com', S / 2, 998);
+  return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+}
+
+async function shareAward(kind) {
+  const d = awardShareData(kind);
+  if (!d) { toast('No winner yet — log a game first, then share the brag.'); return; }
+  const text = `${d.emoji} ${d.title} — ${d.headline}: ${d.stat}${d.extra ? ` (${d.extra})` : ''} • ${d.crewName}, ${d.dateLabel} • PPI — Pickup Pickleball Index`;
+  let blob = null;
+  try { blob = await drawAwardImage(d); } catch (e) { blob = null; }
+  if (blob) {
+    const file = new File([blob], 'ppi-award.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: d.title, text }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+  }
+  if (navigator.share) {
+    try { await navigator.share({ title: d.title, text }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  if (blob) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'ppi-award.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } else {
+    toast('Sharing is not available on this device.');
+  }
+}
+
 function renderAwards() {
   const el = $('award-history');
   if (!el) return;
@@ -1197,6 +1370,11 @@ function wireEvents() {
       msg.textContent = `"${crew.name}" is deleted.`;
       await refreshAll();
     } catch (e) { msg.textContent = e.message; }
+  });
+
+  // Tap an award card (or its Share button, which bubbles up) to share it.
+  document.querySelectorAll('[data-award-card]').forEach(card => {
+    card.addEventListener('click', () => shareAward(card.dataset.awardCard));
   });
 
   // Photo: tap my avatar -> file picker -> adjust step -> save.
