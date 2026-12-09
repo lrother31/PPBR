@@ -28,8 +28,8 @@ CREATE TABLE IF NOT EXISTS crews (
 CREATE TABLE IF NOT EXISTS players (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   name           TEXT NOT NULL,
-  official_dupr  REAL NOT NULL,           -- the official DUPR the player reports (baseline source)
-  dupr_id        TEXT,                    -- optional DUPR ID (disambiguation only)
+  official_dupr  REAL NOT NULL,           -- the self-reported rating the player reports (baseline source)
+  dupr_id        TEXT,                    -- optional legacy rating ID (disambiguation only)
   phone          TEXT,                    -- optional
   ppbr           REAL NOT NULL,           -- current Pickup Pickleball Rating
   baseline_ppbr  REAL NOT NULL,           -- PPBR at card creation / last rebaseline
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS crew_members (
 
 CREATE TABLE IF NOT EXISTS games (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  crew_id       INTEGER NOT NULL REFERENCES crews(id),
+  crew_id       INTEGER REFERENCES crews(id),  -- NULL = a crew-less "quick game"
   a1 INTEGER NOT NULL REFERENCES players(id),  -- submitter
   a2 INTEGER NOT NULL REFERENCES players(id),  -- submitter's partner
   b1 INTEGER NOT NULL REFERENCES players(id),  -- opponent 1
@@ -117,6 +117,40 @@ if (!crewCols.includes('kind')) {
 }
 if (!crewCols.includes('ended_at')) {
   db.exec('ALTER TABLE crews ADD COLUMN ended_at TEXT');
+}
+
+// --- Migration: games.crew_id must allow NULL for crew-less "quick games"
+// (one-off games logged from the home page picker, tied to no crew or sesh).
+// SQLite can't drop a NOT NULL constraint in place, so rebuild the table
+// when an older DB still has the constraint. Fresh DBs are created with the
+// nullable column above and skip this. ---
+const gamesSqlRow = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'games'").get();
+if (gamesSqlRow && /crew_id\s+INTEGER\s+NOT\s+NULL/i.test(gamesSqlRow.sql || '')) {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec(`
+  BEGIN IMMEDIATE;
+  CREATE TABLE games_new (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    crew_id       INTEGER REFERENCES crews(id),
+    a1 INTEGER NOT NULL REFERENCES players(id),
+    a2 INTEGER NOT NULL REFERENCES players(id),
+    b1 INTEGER NOT NULL REFERENCES players(id),
+    b2 INTEGER NOT NULL REFERENCES players(id),
+    score_a INTEGER NOT NULL,
+    score_b INTEGER NOT NULL,
+    submitted_by INTEGER NOT NULL REFERENCES players(id),
+    status TEXT NOT NULL DEFAULT 'counted',
+    voided_by INTEGER REFERENCES players(id),
+    voided_at TEXT,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO games_new (id, crew_id, a1, a2, b1, b2, score_a, score_b, submitted_by, status, voided_by, voided_at, created_at)
+    SELECT id, crew_id, a1, a2, b1, b2, score_a, score_b, submitted_by, status, voided_by, voided_at, created_at FROM games;
+  DROP TABLE games;
+  ALTER TABLE games_new RENAME TO games;
+  COMMIT;
+  `);
+  db.exec('PRAGMA foreign_keys = ON;');
 }
 
 // --- Seed: the one and only crew. Nothing else. ---

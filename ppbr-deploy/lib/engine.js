@@ -2,10 +2,11 @@
 /**
  * PPI rating engine — purpose-built for pickup pickleball (Dec 8, 2026).
  *
- * The base mirrors DUPR's PUBLISHED method (DUPR's exact formula is
- * proprietary and has never been released): performance vs expectation on
- * point share, weighted by margin, recency and experience, on the same
- * rating scale, seeded from the player's self-reported official DUPR.
+ * The base mirrors the PUBLISHED method of widely recognized pickleball
+ * rating systems (their exact formulas are proprietary and have never been
+ * released): performance vs expectation on point share, weighted by margin,
+ * recency and experience, on the same rating scale, seeded from the player's
+ * self-reported rating.
  *
  * On top of that base, three purpose-built adjustments for pickup play,
  * where partners are random and levels are mixed:
@@ -13,30 +14,32 @@
  *      against the other team's strength via expected win probability);
  *      ~42% is the performance-vs-expectation margin math from the base.
  *      A hard floor rides on top: a win NEVER lowers a rating and a loss
- *      NEVER raises one. (Under the pure DUPR-mirror math, winning a close
- *      game you were "supposed" to win big could cost you rating — in the
- *      pilot's first 19 games, 16 of 76 player-games ended backwards.)
- *   2. TAPER INSTEAD OF THE FREEZE: DUPR's 0.5 rule (Nov 2026) freezes a
- *      game entirely when team averages are 0.5+ apart and the favorite
- *      wins. In pickup that gap is half the morning, so PPI never freezes:
- *      movement tapers as the gap grows (full weight within 0.25, ~half
- *      at 0.5, a quarter beyond 0.75). An upset always counts in full —
- *      it's the most informative result in pickup.
+ *      NEVER raises one. (Under the pure mirror-the-base math, winning a
+ *      close game you were "supposed" to win big could cost you rating — in
+ *      the pilot's first 19 games, 16 of 76 player-games ended backwards.)
+ *   2. TAPER INSTEAD OF THE FREEZE: established ratings freeze a game
+ *      entirely when team averages are 0.5+ apart and the favorite wins
+ *      (their 0.5 rule). In pickup that gap is half the morning, so PPI
+ *      never freezes: movement tapers as the gap grows (full weight within
+ *      0.25, ~half at 0.5, a quarter beyond 0.75). An upset always counts
+ *      in full — it's the most informative result in pickup.
  *   3. EXPERIENCE RAMP (kept from the base, and it matters MORE here):
  *      new players move faster (1.4x for their first 5 games, settling to
- *      0.8x after 30). In DUPR the ramp settles a new rating; in PPI it is
- *      also the correction window for a self-reported baseline that may be
- *      rounded, stale, or optimistic.
+ *      0.8x after 30). In established ratings the ramp settles a new rating;
+ *      in PPI it is also the correction window for a self-reported baseline
+ *      that may be rounded, stale, or optimistic.
  *
  * Every game still moves a player only a small step (hard cap ±0.12), and
  * both partners on a team move by the same amount.
  *
- * Framing shown to users: "PPI loosely follows a DUPR-style rating system,
- * but it's purpose-built for pickup pickleball." PPI is unofficial; games
- * logged here never affect official DUPR.
+ * Framing shown to users: "PPI closely mirrors widely recognized pickleball
+ * rating formulas, but it's purpose-built for pickup pickleball." PPI is
+ * unofficial; games logged here never affect any official rating.
+ * (Dec 9, 2026: the app never names any specific rating organization —
+ * Larry's call, to stay clear of trademark trouble.)
  */
 
-const MAX_MOVE = 0.12; // hard cap on any single-game move, like DUPR's small steps
+const MAX_MOVE = 0.12; // hard cap on any single-game move, small steps by design
 const K_RESULT = 0.07; // win/loss component (~58% of a typical move)
 const K_MARGIN = 0.05; // performance-vs-expectation component (~42%)
 const MIN_MOVE = 0.005; // the sign floor: a win pays at least this, a loss costs at least this
