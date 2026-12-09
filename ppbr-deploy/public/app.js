@@ -94,6 +94,7 @@ const BELTS = [
   { name: 'Blue Belt', color: '#2470c2', trim: '#174e86', at: 100 },
   { name: 'Brown Belt', color: '#7a4a21', trim: '#54300f', at: 175 },
   { name: 'Black Belt', color: '#1c1c1e', trim: '#d4af37', at: 250 },
+  { name: 'Red Belt', color: '#d42a2a', trim: '#8f1d1d', at: 500 },
 ];
 function beltFor(games) {
   let b = BELTS[0];
@@ -220,7 +221,7 @@ function renderHome() {
   const nb = nextBelt(me.gamesPlayed);
   $('my-next-belt').innerHTML = nb
     ? `Next belt: <strong>${nb.name}</strong> at ${nb.at} games — ${nb.at - me.gamesPlayed} to go. The headband changes color when you level up.`
-    : `<strong>Black Belt</strong> — top of the ladder. The rating is the rating.`;
+    : `<strong>Red Belt Grandmaster</strong> — you are the Sho'nuff of this crew. There is no next belt.`;
   $('my-ppbr').textContent = fmt(me.ppbr);
   $('my-dupr').textContent = fmt(me.officialDupr);
   $('trend7').innerHTML = trendHtml(me.trend7);
