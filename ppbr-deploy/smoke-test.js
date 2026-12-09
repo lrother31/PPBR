@@ -458,6 +458,20 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const homeMoversAfter = (await req('GET', `/api/crews/${crewId}`)).json.dailyMovers.length;
     check('crews: home crew Surge unchanged by the new-crew check', homeMoversAfter === homeMoversBefore,
       `before=${homeMoversBefore} after=${homeMoversAfter}`);
+    // Delete a crew: creator only, and never once it has games in it.
+    const delGuard = await req('DELETE', `/api/crews/${tCrew.id}`, { playerId: larry.id });
+    check('crews: a crew with games logged cannot be deleted', delGuard.status === 400);
+    const ccDel = await req('POST', '/api/crews', { playerId: larry.id, name: 'Delete Me Crew', kind: 'crew' });
+    const delCrewId = ccDel.json.crew.id;
+    const delForbidden = await req('DELETE', `/api/crews/${delCrewId}`, { playerId: adds[0].id });
+    check('crews: a non-creator cannot delete a crew', delForbidden.status === 403);
+    const delOk = await req('DELETE', `/api/crews/${delCrewId}`, { playerId: larry.id });
+    const delGone = await req('GET', `/api/crews/${delCrewId}`);
+    const larryCrewsAfterDel = (await req('GET', `/api/players/${larry.id}`)).json.crews || [];
+    check('crews: creator deletes an empty crew and it is gone',
+      delOk.status === 200 && delOk.json.deleted === true && delGone.status === 404 &&
+      !larryCrewsAfterDel.some(c => c.id === delCrewId));
+
     // Member picker: search your other crews by name, tap to add.
     const freshId = ccFresh.json.crew.id;
     const firstLetter = adds[0].name.trim()[0];

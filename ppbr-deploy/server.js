@@ -446,6 +446,28 @@ app.post('/api/crews/:id/end', (req, res) => {
   res.json({ ended: true, endedAt: ts });
 });
 
+/* Delete a crew or sesh outright: only its creator, and only while it has
+   no games logged — a crew with games is part of the other players'
+   records, so it stays (a sesh can be ended instead). Built for clearing
+   out test crews. */
+app.delete('/api/crews/:id', (req, res) => {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return bad(res, 404, 'Crew not found.');
+  const { playerId } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  if (crew.created_by !== p.id) return bad(res, 403, 'Only the player who created this crew can delete it.');
+  const gameCount = db.prepare('SELECT COUNT(*) AS n FROM games WHERE crew_id = ?').get(crew.id).n;
+  if (gameCount > 0) return bad(res, 400, "This crew has games logged in it, so it can't be deleted — those games are part of the other players' records.");
+  tx(() => {
+    db.prepare('DELETE FROM activity WHERE crew_id = ?').run(crew.id);
+    db.prepare('DELETE FROM checkins WHERE crew_id = ?').run(crew.id);
+    db.prepare('DELETE FROM crew_members WHERE crew_id = ?').run(crew.id);
+    db.prepare('DELETE FROM crews WHERE id = ?').run(crew.id);
+  });
+  res.json({ deleted: true });
+});
+
 app.post('/api/crews/join', (req, res) => {
   const { playerId, code } = req.body || {};
   const p = getPlayer(Number(playerId));
