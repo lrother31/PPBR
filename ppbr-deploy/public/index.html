@@ -134,8 +134,13 @@
     </div>
 
     <div class="card">
-      <h2>My games</h2>
-      <div id="my-games"></div>
+      <div id="mygames-toggle" style="cursor:pointer">
+        <h2 style="margin-bottom:2px">My games <span id="mygames-chev" style="float:right">▸</span></h2>
+        <p class="muted small" style="margin-top:0">Tap to see your game history.</p>
+      </div>
+      <div id="mygames-body" class="hidden">
+        <div id="my-games"></div>
+      </div>
     </div>
 
     <div class="card">
