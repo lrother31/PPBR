@@ -657,6 +657,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('Crew activity is a collapsed drop-down (toggle + hidden body)',
       homeHtml.includes('id="activity-toggle"') && homeHtml.includes('id="activity-body"') &&
       appJsRes.text.includes("$('activity-toggle')"));
+    check('My games on the home page is a collapsed drop-down (toggle + hidden body)',
+      homeHtml.includes('id="mygames-toggle"') && homeHtml.includes('id="mygames-body"') &&
+      appJsRes.text.includes("$('mygames-toggle')"));
 
     // 18. Quick picker + crew-less Quick Games (Dec 9, 2026): the picker is
     // a step INSIDE the existing Log view (no new tab/button); choosing
