@@ -85,7 +85,6 @@ function currentCrew() { return myCrews.find(c => c.id === selectedCrewId) || my
 async function selectCrew(id) {
   selectedCrewId = id;
   localStorage.setItem('ppbr_crew_id', String(id));
-  const mq = $('ms-query'); if (mq) { mq.value = ''; $('ms-results').innerHTML = ''; $('ms-msg').textContent = ''; }
   await refreshAll();
 }
 
@@ -955,6 +954,7 @@ function renderSesh() {
 }
 
 function renderCrew() {
+  const mq = $('ms-query'); if (mq) { mq.value = ''; $('ms-results').innerHTML = ''; $('ms-msg').textContent = ''; }
   renderMyCrews();
   const crew = currentCrew();
   if (!crew || !crewDetail) {
@@ -1174,42 +1174,6 @@ async function submitGame() {
   }
 }
 
-async function quickAdd(asOpponentFallback = true) {
-  const name = $('qa-name').value.trim();
-  const dupr = $('qa-dupr').value;
-  const phone = $('qa-phone').value.trim();
-  const msg = $('qa-msg');
-  if (!currentCrew()) { msg.textContent = 'Join a crew first.'; return; }
-  try {
-    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr, phone } });
-    msg.textContent = data.matchedByPhone
-      ? `${data.player.name} already had a card — added it to the crew and picked them for this game.`
-      : data.existing ? `${data.player.name} is already in the crew — picked them for this game.` : `${data.player.name} added to the crew and picked for this game.`;
-    $('qa-name').value = ''; $('qa-dupr').value = ''; $('qa-phone').value = '';
-    await refreshAll();
-    const id = data.player.id;
-    if (!picks.partner && id !== me.id) picks.partner = id;
-    else if (picks.opps.length < 2 && !picks.opps.includes(id) && picks.partner !== id) picks.opps.push(id);
-    renderLog();
-  } catch (e) { msg.textContent = e.message; }
-}
-
-async function addRegular() {
-  const name = $('ar-name').value.trim();
-  const dupr = $('ar-dupr').value;
-  const phone = $('ar-phone').value.trim();
-  const msg = $('ar-msg');
-  if (!currentCrew()) { msg.textContent = 'Join a crew first.'; return; }
-  try {
-    const data = await api(`/api/crews/${currentCrew().id}/quickadd`, { method: 'POST', body: { name, officialDupr: dupr, phone } });
-    msg.textContent = data.matchedByPhone
-      ? `${data.player.name} already had a card — added it to ${currentCrew().name}.`
-      : data.existing ? `${data.player.name} is already in the crew.` : `${data.player.name} added to ${currentCrew().name}.`;
-    $('ar-name').value = ''; $('ar-dupr').value = ''; $('ar-phone').value = '';
-    await refreshAll();
-  } catch (e) { msg.textContent = e.message; }
-}
-
 /* ---- Add from your other crews: live name search + one-tap add ---- */
 let msResults = [];
 let msTimer = null;
@@ -1271,11 +1235,11 @@ function renderMemberSearch() {
         <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
         <div class="muted small">PPI ${fmt(p.ppbr)} • Rating ${fmt(p.officialDupr)}</div>
       </div>
-      ${already ? '<div class="ms-in">In this crew ✓</div>' : `<button class="btn ms-add">Add</button>`}`;
+      ${already ? '<div class="ms-in">In this crew \u2713</div>' : `<button class="btn ms-add">Add</button>`}`;
     if (!already) {
       row.querySelector('.ms-add').addEventListener('click', async (ev) => {
         const btn = ev.currentTarget;
-        btn.disabled = true; btn.textContent = 'Adding…';
+        btn.disabled = true; btn.textContent = 'Adding\u2026';
         try {
           await api(`/api/crews/${currentCrew().id}/add-member`, { method: 'POST', body: { playerId: me.id, memberId: p.id } });
           $('ms-msg').textContent = `${p.name} added to ${currentCrew().name}.`;
@@ -1296,7 +1260,7 @@ async function runMemberSearch() {
     const data = await api(`/api/players/search?by=${me.id}&q=${encodeURIComponent(q)}`);
     msResults = data.results || [];
     renderMemberSearch();
-    msg.textContent = msResults.length ? '' : 'No one in your crews matches that name — add them with "Add a regular" below instead (you\'ll need their phone number).';
+    msg.textContent = msResults.length ? '' : 'No one in your crews matches that name \u2014 they need their own PPI card first (send them the invite link).';
   } catch (e) { msg.textContent = e.message; }
 }
 
@@ -1492,10 +1456,8 @@ function wireEvents() {
     $('log-done').classList.add('hidden');
   }));
   $('btn-submit-game').addEventListener('click', submitGame);
-  $('qa-add').addEventListener('click', () => quickAdd());
-  $('ar-add').addEventListener('click', addRegular);
-  $('ms-query').addEventListener('input', () => { clearTimeout(msTimer); msTimer = setTimeout(runMemberSearch, 120); });
   $('dir-query').addEventListener('input', () => { clearTimeout(dirTimer); dirTimer = setTimeout(renderDirectory, 120); });
+  $('ms-query').addEventListener('input', () => { clearTimeout(msTimer); msTimer = setTimeout(runMemberSearch, 120); });
   $('dir-invite-toggle').addEventListener('click', () => {
     const body = $('dir-invite-body');
     body.classList.toggle('hidden');
