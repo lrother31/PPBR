@@ -454,8 +454,13 @@
     </div>
 
     <div class="card">
-      <h2>Crew activity</h2>
-      <div id="activity"></div>
+      <div id="activity-toggle" style="cursor:pointer">
+        <h2 style="margin-bottom:2px">Crew activity <span id="activity-chev" style="float:right">▸</span></h2>
+        <p class="muted small" style="margin-top:0">Tap to see recent games, vetoes and crew changes.</p>
+      </div>
+      <div id="activity-body" class="hidden">
+        <div id="activity"></div>
+      </div>
     </div>
 
     <div class="card">
