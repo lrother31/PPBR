@@ -64,6 +64,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('award cards are shareable (tap a card, share the image)',
       homeHtml.includes('data-award-card="pimp"') && homeHtml.includes('data-award-card="pickled"') &&
       appJsRes.text.includes('async function shareAward') && appJsRes.text.includes('drawAwardImage'));
+    check('roster title shows the crew member count',
+      appJsRes.text.includes('roster (${crewDetail.roster.length})'));
     const manifestRes = await fetch(BASE + '/manifest.json');
     const manifest = await manifestRes.json().catch(() => null);
     check('manifest.json serves and names PPI', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPI');
