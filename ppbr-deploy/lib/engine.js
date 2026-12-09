@@ -32,9 +32,9 @@
  * Every game still moves a player only a small step (hard cap ±0.12), and
  * both partners on a team move by the same amount.
  *
- * Framing shown to users: "PPI closely mirrors widely recognized pickleball
- * rating formulas, but it's purpose-built for pickup pickleball." PPI is
- * unofficial; games logged here never affect any official rating.
+ * Framing shown to users: "PPI is calculated using our signature formula —
+ * purpose-built for pickup pickleball." PPI is unofficial; games logged
+ * here never affect any official rating.
  * (Dec 9, 2026: the app never names any specific rating organization —
  * Larry's call, to stay clear of trademark trouble.)
  */
