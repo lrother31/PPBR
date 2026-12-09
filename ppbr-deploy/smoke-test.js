@@ -676,6 +676,11 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('Share-my-trend and Check-in buttons are gone from the player card',
       !homeHtml.includes('btn-share-trend') && !homeHtml.includes('btn-checkin') &&
       !appJsRes.text.includes('btn-share-trend') && !appJsRes.text.includes('btn-checkin'));
+    check('Crew page: award history is a collapsed drop-down, daily cards show no recent strips, picker sits above the awards',
+      homeHtml.includes('id="awhist-toggle"') && homeHtml.includes('id="awhist-body"') &&
+      appJsRes.text.includes("$('awhist-toggle')") &&
+      !homeHtml.includes('-recent') &&
+      homeHtml.indexOf('Add from your other crews') < homeHtml.indexOf('data-award-card="pimp"'));
     check('No create-a-card-for-someone-else UI (Add a regular + courtside quick-add gone; existing-cardholder adds stay)',
       !homeHtml.includes('Add a regular') && !homeHtml.includes('id="qa-add"') && !homeHtml.includes('id="ar-add"') &&
       !homeHtml.includes('quickadd') && !appJsRes.text.includes('quickadd') &&
