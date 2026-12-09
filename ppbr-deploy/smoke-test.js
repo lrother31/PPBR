@@ -674,6 +674,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('Share-my-trend and Check-in buttons are gone from the player card',
       !homeHtml.includes('btn-share-trend') && !homeHtml.includes('btn-checkin') &&
       !appJsRes.text.includes('btn-share-trend') && !appJsRes.text.includes('btn-checkin'));
+    check('Player card meta shows join date + games (no crew list)',
+      appJsRes.text.includes('fmtDate') && appJsRes.text.includes('Joined ${fmtDate(me.createdAt)}') &&
+      appJsRes.text.includes('Joined ${fmtDate(p.createdAt)}') && !appJsRes.text.includes('crewNames} •'));
     check('Formula framing is the signature-formula line (no "closely mirrors" wording left)',
       homeHtml.includes('our signature formula') && !homeHtml.includes('closely mirrors'));
     check('Baseline & rebaseline is a collapsed drop-down holding rebaseline + start-over; Remove me stands alone after it',
