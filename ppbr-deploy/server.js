@@ -677,7 +677,7 @@ app.get('/api/crews/:id', (req, res) => {
   const phxDay = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Phoenix' }).format(new Date(iso));
   const surgeToday = phxDay(new Date().toISOString());
   const cutoffDay = phxDay(new Date(Date.now() - 6 * 86400000).toISOString());
-  const cutoff30 = phxDay(new Date(Date.now() - 29 * 86400000).toISOString()); // award-history window
+  const cutoff14 = phxDay(new Date(Date.now() - 13 * 86400000).toISOString()); // 14-day award-history window
   const memberIds = new Set(roster.map(r => r.id));
   const crewGameIds = new Set(db.prepare('SELECT id FROM games WHERE crew_id = ?').all(crew.id).map(g => g.id));
   const hist = db.prepare(
@@ -688,7 +688,7 @@ app.get('/api/crews/:id', (req, res) => {
     if (!memberIds.has(h.player_id)) continue;
     if (!h.game_id || !crewGameIds.has(h.game_id)) continue; // a crew's Surge counts only games played in that crew
     const day = phxDay(h.created_at);
-    if (day < cutoff30) continue;
+    if (day < cutoff14) continue;
     if (!byDay.has(day)) byDay.set(day, new Map());
     const m = byDay.get(day);
     if (!m.has(h.player_id)) m.set(h.player_id, { start: h.ppbr_before, end: h.ppbr_after, gameIds: new Set() });
@@ -724,7 +724,7 @@ app.get('/api/crews/:id', (req, res) => {
   const picklesByDay = new Map();
   for (const g of pickleRows) {
     const day = phxDay(g.created_at);
-    if (day < cutoff30) continue;
+    if (day < cutoff14) continue;
     const aWon = g.score_a > g.score_b;
     const winIds = aWon ? [g.a1, g.a2] : [g.b1, g.b2];
     const loseIds = aWon ? [g.b1, g.b2] : [g.a1, g.a2];
@@ -755,7 +755,7 @@ app.get('/api/crews/:id', (req, res) => {
   for (const g of dayGames) {
     if (g.score_a === g.score_b) continue;
     const day = phxDay(g.created_at);
-    if (day < cutoff30) continue;
+    if (day < cutoff14) continue;
     if (!lossByDay.has(day)) { lossByDay.set(day, new Map()); winByDay.set(day, new Map()); closeByDay.set(day, new Map()); }
     const m = lossByDay.get(day), w = winByDay.get(day), c = closeByDay.get(day);
     const losers = g.score_a < g.score_b ? [g.a1, g.a2] : [g.b1, g.b2];
@@ -821,7 +821,7 @@ app.get('/api/crews/:id', (req, res) => {
   dailyAlmost.sort((a, b) => b.date.localeCompare(a.date));
 
   /* 🏆 Award history — all five daily awards merged per Phoenix day,
-     last 30 days, newest first. A day appears if it had any award. */
+     last 14 days, newest first. A day appears if it had any award. */
   const allDays = new Set([...pimpByDay.keys(), ...limpByDay.keys(), ...picklesByDay.keys(), ...winnerByDay.keys(), ...almostByDay.keys()]);
   const awardHistory = [...allDays].sort((a, b) => b.localeCompare(a)).map(date => ({
     date,
