@@ -379,7 +379,11 @@
     </div>
 
     <div class="card invite-card">
-      <h2>✉️ Invite a new player</h2>
+      <div id="invite-toggle" style="cursor:pointer">
+        <h2 style="margin-bottom:2px">➕ Invite a new player <span id="invite-chev" style="float:right">▸</span></h2>
+        <p class="muted small" style="margin:0">Tap here for the QR code and share link.</p>
+      </div>
+      <div id="invite-body" class="hidden">
       <p class="muted">For players who don't have a PPI card yet. Scan the QR code or share the link — it opens the join page for <strong id="invite-crew-name">this crew</strong>, where they'll create their own card and join. Joining is instant, no approval needed.</p>
       <img id="invite-qr" class="qr" alt="QR code for the crew join link">
       <div class="join-code-big" id="invite-code"></div>
@@ -390,6 +394,7 @@
       <p id="invite-msg" class="muted small"></p>
       <div class="disclaimer small">
         New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect any official rating in any way. Your rating is only your starting baseline.
+      </div>
       </div>
     </div>
 
