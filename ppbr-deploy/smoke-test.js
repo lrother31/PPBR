@@ -641,7 +641,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('Players tab + general sign-up handling are in the client',
       homeHtml.includes('data-view="players"') && homeHtml.includes('id="view-players"') &&
       appJsRes.text.includes("=== '/join'") && appJsRes.text.includes('renderDirectory') &&
-      appJsRes.text.includes('id="pv-add"') === false && homeHtml.includes('id="pv-add"'));
+      homeHtml.includes('id="pv-add"') && homeHtml.includes('id="dir-invite-toggle"') &&
+      homeHtml.includes('id="dir-invite-body"') &&
+      homeHtml.indexOf('id="dir-invite-toggle"') < homeHtml.indexOf('id="dir-query"'));
   } finally {
     server.kill('SIGTERM');
     await sleep(300);
