@@ -1504,6 +1504,11 @@ function wireEvents() {
     body.classList.toggle('hidden');
     $('activity-chev').textContent = body.classList.contains('hidden') ? '▸' : '▾';
   });
+  $('mygames-toggle').addEventListener('click', () => {
+    const body = $('mygames-body');
+    body.classList.toggle('hidden');
+    $('mygames-chev').textContent = body.classList.contains('hidden') ? '▸' : '▾';
+  });
   $('btn-copy-join-link').addEventListener('click', async () => {
     const url = `${location.origin}/join`;
     try { await navigator.clipboard.writeText(url); $('dir-invite-msg').textContent = 'Sign-up link copied.'; }
