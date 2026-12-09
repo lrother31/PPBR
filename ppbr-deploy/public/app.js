@@ -15,6 +15,8 @@ let myHistory = [];
 let graphMode = 'day';    // 'day' is the DEFAULT view
 let picks = { partner: null, opps: [] };
 let pendingJoinCode = null;
+let generalSignup = false;
+let playerBackView = 'crew';
 let dupPlayer = null;     // existing card offered by the duplicate-phone popup
 
 /* ---- Add to Home Screen (install) ---- */
@@ -76,6 +78,7 @@ async function selectCrew(id) {
 async function init() {
   const m = location.pathname.match(/^\/join\/(.+)$/);
   if (m) pendingJoinCode = decodeURIComponent(m[1]).trim().toUpperCase();
+  generalSignup = location.pathname.replace(/\/+$/, '') === '/join';
 
   if (store.meId) {
     try {
@@ -101,6 +104,16 @@ function showOnboarding() {
       `Create your player card below and you'll be added to the crew instantly — no approval needed. (${DISCLAIMER_SHORT})`;
     $('ob-code').value = pendingJoinCode;
     // Invite-link arrivals are new players: put "create a card" ahead of "Welcome back".
+    const createCard = $('ob-create').closest('.card');
+    const welcomeCard = document.querySelector('.card.welcome');
+    if (createCard && welcomeCard) welcomeCard.parentNode.insertBefore(createCard, welcomeCard);
+  } else if (generalSignup) {
+    // General sign-up link (/join, no crew code): create a card, join the
+    // app — no crew attached. Crews come later (a code, your own crew, or
+    // someone adds you from the Players tab).
+    $('join-banner').classList.remove('hidden');
+    $('join-banner-text').textContent =
+      `Create your player card below to join PPI — no crew needed to sign up. You can join a crew later with a crew code, start your own, or get added by a crew member. (${DISCLAIMER_SHORT})`;
     const createCard = $('ob-create').closest('.card');
     const welcomeCard = document.querySelector('.card.welcome');
     if (createCard && welcomeCard) welcomeCard.parentNode.insertBefore(createCard, welcomeCard);
@@ -134,9 +147,10 @@ async function refreshAll() {
 /* ================= VIEWS ================= */
 
 function switchView(name) {
-  for (const v of ['home', 'log', 'crew', 'player', 'explainer']) {
+  for (const v of ['home', 'log', 'crew', 'players', 'player', 'explainer']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
+  if (name === 'players') renderDirectory();
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   window.scrollTo({ top: 0 });
 }
@@ -847,11 +861,12 @@ function renderCrew() {
 }
 
 /* ---- Viewing another crew member's card (read-only) ---- */
-async function openPlayer(id, hint) {
+async function openPlayer(id, hint, fromView) {
   if (me && id === me.id) { switchView('home'); return; }
+  playerBackView = fromView || 'crew';
   if (hint) renderPlayerView(hint, null, null);
   switchView('player');
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === 'crew'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === playerBackView));
   try {
     const d = await api(`/api/players/${id}`);
     const g = await api(`/api/players/${id}/games`);
@@ -885,6 +900,37 @@ function renderPlayerView(p, games, crews) {
       $('pv-stat-partner-row').classList.remove('hidden');
     } else {
       $('pv-stat-partner-row').classList.add('hidden');
+    }
+  }
+  const addWrap = $('pv-add');
+  if (addWrap) {
+    addWrap.innerHTML = '';
+    if (me && crews && p.id !== me.id) {
+      const theirIds = new Set(crews.map(c => c.id));
+      const mine = (myCrews || []).filter(c => !theirIds.has(c.id) && !c.endedAt);
+      if (mine.length) {
+        const title = document.createElement('p');
+        title.className = 'muted small';
+        title.textContent = `Add ${p.firstName} to one of your crews:`;
+        addWrap.appendChild(title);
+        const row = document.createElement('div');
+        row.className = 'row gap';
+        for (const c of mine) {
+          const b = document.createElement('button');
+          b.className = 'btn';
+          b.textContent = `Add to ${c.name}`;
+          b.addEventListener('click', async () => {
+            b.disabled = true;
+            try {
+              const d = await api(`/api/crews/${c.id}/add-member`, { method: 'POST', body: { playerId: me.id, memberId: p.id } });
+              toast(d.alreadyMember ? `${p.firstName} is already in ${c.name}.` : `${p.firstName} added to ${c.name}!`);
+              openPlayer(p.id, null, playerBackView);
+            } catch (e) { toast(e.message); b.disabled = false; }
+          });
+          row.appendChild(b);
+        }
+        addWrap.appendChild(row);
+      }
     }
   }
   if (games) {
@@ -1004,6 +1050,44 @@ async function addRegular() {
 /* ---- Add from your other crews: live name search + one-tap add ---- */
 let msResults = [];
 let msTimer = null;
+
+/* ================= PLAYERS TAB (directory + general invite) ================= */
+
+let dirTimer = null;
+async function renderDirectory() {
+  if (!me) return;
+  const url = `${location.origin}/join`;
+  const qr = $('dir-invite-qr');
+  const qrSrc = `/api/qr?text=${encodeURIComponent(url)}`;
+  if (qr && qr.getAttribute('src') !== qrSrc) qr.src = qrSrc;
+  const link = $('dir-invite-link'); if (link) link.textContent = url;
+  const q = ($('dir-query') ? $('dir-query').value : '').trim();
+  let results = [];
+  try {
+    const d = await api(`/api/players/directory?by=${me.id}&q=${encodeURIComponent(q)}`);
+    results = d.results || [];
+  } catch { results = []; }
+  const box = $('dir-results'); if (!box) return;
+  box.innerHTML = '';
+  if (!results.length) {
+    $('dir-msg').textContent = q ? `No players match "${q}".` : '';
+    return;
+  }
+  $('dir-msg').textContent = q ? '' :
+    `${results.length} player${results.length === 1 ? '' : 's'} in PPI — tap one to see their card or add them to a crew.`;
+  for (const p of results) {
+    const row = document.createElement('div');
+    row.className = 'roster-row ms-row';
+    row.innerHTML = `
+      ${avatarHtml(p)}
+      <div class="roster-info">
+        <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
+        <div class="muted small">PPI ${fmt(p.ppbr)} • ${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'}${p.crews && p.crews.length ? ` • ${p.crews.join(', ')}` : ' • no crew yet'}</div>
+      </div>`;
+    row.addEventListener('click', () => openPlayer(p.id, p, 'players'));
+    box.appendChild(row);
+  }
+}
 
 function renderMemberSearch() {
   const box = $('ms-results');
@@ -1240,6 +1324,19 @@ function wireEvents() {
   $('qa-add').addEventListener('click', () => quickAdd());
   $('ar-add').addEventListener('click', addRegular);
   $('ms-query').addEventListener('input', () => { clearTimeout(msTimer); msTimer = setTimeout(runMemberSearch, 120); });
+  $('dir-query').addEventListener('input', () => { clearTimeout(dirTimer); dirTimer = setTimeout(renderDirectory, 120); });
+  $('btn-copy-join-link').addEventListener('click', async () => {
+    const url = `${location.origin}/join`;
+    try { await navigator.clipboard.writeText(url); $('dir-invite-msg').textContent = 'Sign-up link copied.'; }
+    catch { $('dir-invite-msg').textContent = url; }
+  });
+  $('btn-share-join').addEventListener('click', () => {
+    const url = `${location.origin}/join`;
+    const text =
+      `Join me on PPI — the Pickup Pickleball Index! Tap the link, create your player card, and you're in. ` +
+      `No crew needed to sign up — crews can come later. PPI is unofficial: games here never affect your official DUPR — your DUPR is only your starting number.`;
+    shareText(text, url);
+  });
 
   updateInstallBtn();
   $('btn-install').addEventListener('click', async () => {
@@ -1258,7 +1355,7 @@ function wireEvents() {
     help.classList.remove('hidden');
   });
 
-  $('btn-back-crew').addEventListener('click', () => switchView('crew'));
+  $('btn-back-crew').addEventListener('click', () => switchView(playerBackView));
 
   $('btn-checkin').addEventListener('click', async () => {
     if (!currentCrew()) { toast('Join a crew first.'); return; }
