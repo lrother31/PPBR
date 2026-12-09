@@ -1062,19 +1062,23 @@ async function renderDirectory() {
   if (qr && qr.getAttribute('src') !== qrSrc) qr.src = qrSrc;
   const link = $('dir-invite-link'); if (link) link.textContent = url;
   const q = ($('dir-query') ? $('dir-query').value : '').trim();
+  const box = $('dir-results'); if (!box) return;
+  box.innerHTML = '';
+  if (!q) {
+    // Search-only: nobody is listed until you start typing a name.
+    $('dir-msg').textContent = 'Type a name above to search everyone in PPI.';
+    return;
+  }
   let results = [];
   try {
     const d = await api(`/api/players/directory?by=${me.id}&q=${encodeURIComponent(q)}`);
     results = d.results || [];
   } catch { results = []; }
-  const box = $('dir-results'); if (!box) return;
-  box.innerHTML = '';
   if (!results.length) {
-    $('dir-msg').textContent = q ? `No players match "${q}".` : '';
+    $('dir-msg').textContent = `No players match "${q}".`;
     return;
   }
-  $('dir-msg').textContent = q ? '' :
-    `${results.length} player${results.length === 1 ? '' : 's'} in PPI — tap one to see their card or add them to a crew.`;
+  $('dir-msg').textContent = '';
   for (const p of results) {
     const row = document.createElement('div');
     row.className = 'roster-row ms-row';
@@ -1325,6 +1329,11 @@ function wireEvents() {
   $('ar-add').addEventListener('click', addRegular);
   $('ms-query').addEventListener('input', () => { clearTimeout(msTimer); msTimer = setTimeout(runMemberSearch, 120); });
   $('dir-query').addEventListener('input', () => { clearTimeout(dirTimer); dirTimer = setTimeout(renderDirectory, 120); });
+  $('dir-invite-toggle').addEventListener('click', () => {
+    const body = $('dir-invite-body');
+    body.classList.toggle('hidden');
+    $('dir-invite-chev').textContent = body.classList.contains('hidden') ? '▸' : '▾';
+  });
   $('btn-copy-join-link').addEventListener('click', async () => {
     const url = `${location.origin}/join`;
     try { await navigator.clipboard.writeText(url); $('dir-invite-msg').textContent = 'Sign-up link copied.'; }
