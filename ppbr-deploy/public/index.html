@@ -141,7 +141,11 @@
     </div>
 
     <div class="card">
-      <h2>Baseline &amp; rebaseline</h2>
+      <div id="rebaseline-toggle" style="cursor:pointer">
+        <h2 style="margin-bottom:2px">Baseline &amp; rebaseline <span id="rebaseline-chev" style="float:right">▸</span></h2>
+        <p class="muted small" style="margin-top:0">Tap to re-sync your PPI to your current rating, or start over with a blank card.</p>
+      </div>
+      <div id="rebaseline-body" class="hidden">
       <p class="muted">Played a tournament and your rating moved? Re-sync your PPI to your current rating any time. It's logged and your crew can see it.</p>
       <div class="disclaimer small">
         <strong>PPI is unofficial.</strong> Rebaselining only changes your PPI starting point — it never changes or affects any official rating.
@@ -154,7 +158,10 @@
       <hr>
       <button id="btn-startover" class="btn danger-ghost">Start over with a blank card</button>
       <p class="muted small">Clears this phone's card link so you can experience sign-up like a new player. (Your card stays on the crew roster.)</p>
-      <hr>
+      </div>
+    </div>
+
+    <div class="card">
       <button id="btn-remove-me" class="btn danger-ghost">Remove me from PPI</button>
       <p class="muted small">Permanently deletes your player card, photo, phone number, and rating history, and takes you off the roster. Games you played stay on record for the other players — their ratings don't change — with your name shown as "Former player." This can't be undone.</p>
     </div>
