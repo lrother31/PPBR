@@ -671,6 +671,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('My games on the home page is a collapsed drop-down (toggle + hidden body)',
       homeHtml.includes('id="mygames-toggle"') && homeHtml.includes('id="mygames-body"') &&
       appJsRes.text.includes("$('mygames-toggle')"));
+    check('Share-my-trend and Check-in buttons are gone from the player card',
+      !homeHtml.includes('btn-share-trend') && !homeHtml.includes('btn-checkin') &&
+      !appJsRes.text.includes('btn-share-trend') && !appJsRes.text.includes('btn-checkin'));
 
     // 18. Quick picker + crew-less Quick Games (Dec 9, 2026): the picker is
     // a step INSIDE the existing Log view (no new tab/button); choosing
