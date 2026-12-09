@@ -371,11 +371,26 @@
     </div>
 
     <div class="card">
-      <h2>Add from your other crews</h2>
-      <p class="muted small">Start typing a name — players from crews you're already in show up right away. Tap Add and they're in this crew. No phone number needed, they already have a card.</p>
+      <h2>⚡ Quick Add</h2>
+      <p class="muted small">Add an existing PPI player to your crew — start typing a name and players from your other crews show up right away. Tap Add and they're in this crew. No phone number needed, they already have a card.</p>
       <label>Search by name <input id="ms-query" type="text" placeholder="Start typing a name…" autocomplete="off"></label>
       <div id="ms-results"></div>
       <p id="ms-msg" class="muted small"></p>
+    </div>
+
+    <div class="card invite-card">
+      <h2>✉️ Invite a new player</h2>
+      <p class="muted">For players who don't have a PPI card yet. Scan the QR code or share the link — it opens the join page for <strong id="invite-crew-name">this crew</strong>, where they'll create their own card and join. Joining is instant, no approval needed.</p>
+      <img id="invite-qr" class="qr" alt="QR code for the crew join link">
+      <div class="join-code-big" id="invite-code"></div>
+      <div class="row gap">
+        <button id="btn-copy-code" class="btn">Copy join code</button>
+        <button id="btn-share-invite" class="btn primary">Share invite</button>
+      </div>
+      <p id="invite-msg" class="muted small"></p>
+      <div class="disclaimer small">
+        New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect any official rating in any way. Your rating is only your starting baseline.
+      </div>
     </div>
 
     <div class="card surge-card shareable" data-award-card="pimp">
@@ -415,21 +430,6 @@
     <div class="card">
       <h2 id="roster-title">Crew roster</h2>
       <div id="roster"></div>
-    </div>
-
-    <div class="card invite-card">
-      <h2>Invite your crew</h2>
-      <p class="muted">Scan the QR code or tap the link — it opens the join page for <strong id="invite-crew-name">this crew</strong>. Joining is instant, no approval needed.</p>
-      <img id="invite-qr" class="qr" alt="QR code for the crew join link">
-      <div class="join-code-big" id="invite-code"></div>
-      <div class="row gap">
-        <button id="btn-copy-code" class="btn">Copy join code</button>
-        <button id="btn-share-invite" class="btn primary">Share invite</button>
-      </div>
-      <p id="invite-msg" class="muted small"></p>
-      <div class="disclaimer small">
-        New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect any official rating in any way. Your rating is only your starting baseline.
-      </div>
     </div>
 
     <div class="card">
