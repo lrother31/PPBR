@@ -208,6 +208,34 @@ app.delete('/api/players/:id', (req, res) => {
   res.json({ removed: true });
 });
 
+/* Directory of everyone with a card — powers the Players tab. Any
+   cardholder can search all players (name, photo, PPI, games, crews);
+   phone numbers are never included. An empty q lists everyone,
+   alphabetical; a typed q ranks first/last-name prefix matches first. */
+app.get('/api/players/directory', (req, res) => {
+  const meP = getPlayer(Number(req.query.by));
+  if (!meP || meP.removed_at) return bad(res, 404, 'Player not found.');
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const rows = db.prepare('SELECT * FROM players WHERE removed_at IS NULL ORDER BY name ASC').all();
+  const starts = [], contains = [];
+  for (const p of rows) {
+    const n = p.name.toLowerCase();
+    if (q && !n.includes(q)) continue;
+    (n.split(/\s+/).some(w => w.startsWith(q)) ? starts : contains).push(p);
+  }
+  const picked = [...starts, ...contains].slice(0, 100);
+  const crewMap = new Map();
+  if (picked.length) {
+    const ids = picked.map(p => p.id);
+    const links = db.prepare(`SELECT m.player_id AS pid, c.name FROM crew_members m JOIN crews c ON c.id = m.crew_id WHERE m.player_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.id`).all(...ids);
+    for (const l of links) {
+      if (!crewMap.has(l.pid)) crewMap.set(l.pid, []);
+      crewMap.get(l.pid).push(l.name);
+    }
+  }
+  res.json({ results: picked.map(p => ({ ...publicPlayer(p), crews: crewMap.get(p.id) || [] })) });
+});
+
 /* Name search across the requester's own crews — powers the "Add from your
    other crews" picker. Prefix matches (first or last name) rank first, then
    substring matches. Only players who share a crew with the requester are
@@ -899,10 +927,10 @@ app.post('/api/crews/:id/add-member', (req, res) => {
   if (!adderIn) return bad(res, 403, 'You are not a member of this crew.');
   const existing = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, member.id);
   if (existing) return res.json({ player: publicPlayer(member), alreadyMember: true });
-  const shares = db.prepare(`
-    SELECT 1 FROM crew_members a JOIN crew_members b ON a.crew_id = b.crew_id
-    WHERE a.player_id = ? AND b.player_id = ? LIMIT 1`).get(adder.id, member.id);
-  if (!shares) return bad(res, 403, 'You can only add players from crews you share.');
+  // Directory-era rule (Dec 9, 2026): the Players tab makes every
+  // cardholder findable, so a crew member can add ANY cardholder to a
+  // crew they belong to — no shared-crew requirement anymore. The
+  // adder must still be a member of the target crew (checked above).
   const ts = nowIso();
   db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, member.id, ts);
   db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
