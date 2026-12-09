@@ -613,6 +613,35 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     bpNow = (await req('GET', `/api/players/${bS.id}`)).json.player.stats.bestPartner;
     check('best partner: a worse record together loses the tie despite a newer game',
       !!bpNow && bpNow.name === 'Partner Bravo' && bpNow.wins === 1 && bpNow.games === 1);
+
+    // 17. Players directory + general sign-up (Dec 9, 2026): everyone with
+    // a card is findable from the Players tab, and /join signs a new player
+    // up with NO crew attached.
+    const dirAll = await req('GET', `/api/players/directory?by=${larry.id}`);
+    check('directory: lists everyone with a card',
+      dirAll.status === 200 && dirAll.json.results.length >= 5 && dirAll.json.results.some(r => r.id === larry.id),
+      JSON.stringify(dirAll.json).slice(0, 160));
+    check('directory: results carry no phone field', dirAll.json.results.every(r => !('phone' in r)));
+    check('directory: crew names ride along for context',
+      dirAll.json.results.some(r => r.id === larry.id && (r.crews || []).includes('Ocotillo Crew')));
+    const dirSearch = await req('GET', `/api/players/directory?by=${larry.id}&q=${encodeURIComponent('solo')}`);
+    check('directory: search finds a player by name',
+      dirSearch.status === 200 && dirSearch.json.results.some(r => r.name === 'Solo Cardholder'));
+    const dirBad = await req('GET', '/api/players/directory?by=99999');
+    check('directory: requires a real cardholder', dirBad.status === 404);
+    const dirA = await req('POST', '/api/players', { name: 'Dir Alice', officialDupr: 3.5, phone: '480-555-0201' });
+    const dirB = await req('POST', '/api/players', { name: 'Dir Bob', officialDupr: 3.6, phone: '480-555-0202' });
+    const dirCrew = await req('POST', '/api/crews', { playerId: dirA.json.player.id, name: 'Dir Test Crew', kind: 'crew' });
+    const dirAdd = await req('POST', `/api/crews/${dirCrew.json.crew.id}/add-member`, { playerId: dirA.json.player.id, memberId: dirB.json.player.id });
+    check('directory: a crew member can add ANY cardholder (no shared crew required)',
+      dirAdd.status === 201 || (dirAdd.status === 200 && !dirAdd.json.alreadyMember), JSON.stringify(dirAdd.json).slice(0, 160));
+    const genJoinPage = await fetch(BASE + '/join');
+    const genJoinHtml = await genJoinPage.text();
+    check('general sign-up page serves at /join (no crew code)', genJoinPage.status === 200 && genJoinHtml.includes('view-onboard'));
+    check('Players tab + general sign-up handling are in the client',
+      homeHtml.includes('data-view="players"') && homeHtml.includes('id="view-players"') &&
+      appJsRes.text.includes("=== '/join'") && appJsRes.text.includes('renderDirectory') &&
+      appJsRes.text.includes('id="pv-add"') === false && homeHtml.includes('id="pv-add"'));
   } finally {
     server.kill('SIGTERM');
     await sleep(300);
