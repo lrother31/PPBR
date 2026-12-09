@@ -376,6 +376,49 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const boot2 = await req('GET', '/api/bootstrap');
     check('active player count drops to 4 after removal', boot2.json.playerCount === 4);
 
+    // 11d. Merge: the removed player's games can be restored onto a fresh
+    // card. Test Player Three (baseline 4.21, phone 480-555-0103) signs up
+    // again with a DIFFERENT self-reported DUPR, plays one game, then the
+    // merge (authorized by the new card's phone) moves the old games over,
+    // restores the original baseline, and rebuilds one continuous chain.
+    const oldGames = (await req('GET', `/api/players/${adds[2].id}/games`)).json.games || [];
+    check('merge setup: removed card games are still readable', oldGames.length >= 2);
+    const fresh = await req('POST', '/api/players', { name: 'Test Player Three', officialDupr: 3.9, phone: '480-555-0103' });
+    check('merge setup: removed player signs up fresh', fresh.status === 201);
+    const freshP = fresh.json.player;
+    await req('POST', '/api/crews/join', { playerId: freshP.id, code: 'OCOTILLO-PPBR' });
+    const freshGame = await req('POST', '/api/games', {
+      crewId, submittedBy: larry.id, partnerId: freshP.id, opp1Id: adds[0].id, opp2Id: adds[1].id,
+      scoreMine: 11, scoreOpp: 3,
+    });
+    check('merge setup: fresh card plays a game', freshGame.status === 201);
+    const larryBeforeMerge = (await req('GET', `/api/players/${larry.id}`)).json.player;
+    const mergeBadPhone = await req('POST', '/api/admin/merge-players', { playerId: freshP.id, phone: '000-000-0000', fromPlayerId: adds[2].id });
+    check('merge: wrong phone is rejected', mergeBadPhone.status === 403);
+    const mergeNotRemoved = await req('POST', '/api/admin/merge-players', { playerId: freshP.id, phone: '480-555-0103', fromPlayerId: larry.id });
+    check('merge: source card must be a removed card', mergeNotRemoved.status === 400);
+    const soloBeforeMerge = (await req('GET', `/api/players/${solo.json.player.id}`)).json.player;
+    const merge = await req('POST', '/api/admin/merge-players', { playerId: freshP.id, phone: '480-555-0103', fromPlayerId: adds[2].id });
+    const mergedP = (await req('GET', `/api/players/${freshP.id}`)).json.player;
+    const mergedGames = (await req('GET', `/api/players/${freshP.id}/games`)).json.games || [];
+    const mergedHist = ((await req('GET', `/api/players/${freshP.id}/history`)).json.history || []).filter(h => h.type === 'game');
+    const countedMerged = mergedGames.filter(g => g.status === 'counted').length;
+    check('merge: old games land on the new card',
+      merge.status === 200 && merge.json.merged === true && merge.json.gamesMoved === oldGames.length &&
+      mergedGames.length === oldGames.length + 1 && mergedP.gamesPlayed === countedMerged,
+      JSON.stringify(merge.json).slice(0, 200));
+    check('merge: history rebuilt from the ORIGINAL baseline (4.21, not the new card\u2019s 3.9)',
+      mergedHist.length === oldGames.length + 1 && Math.abs(mergedHist[0].ppbrBefore - 4.21) < 0.001,
+      JSON.stringify(mergedHist.slice(0, 2)).slice(0, 200));
+    const larryAfterMerge = (await req('GET', `/api/players/${larry.id}`)).json.player;
+    const soloAfterMerge = (await req('GET', `/api/players/${solo.json.player.id}`)).json.player;
+    check('merge: players who never shared a game with the merged card do not move at all; ' +
+      'players in the fresh card\u2019s one game are only repriced slightly',
+      soloAfterMerge.ppbr === soloBeforeMerge.ppbr && Math.abs(larryAfterMerge.ppbr - larryBeforeMerge.ppbr) < 0.1,
+      `larry ${larryBeforeMerge.ppbr} -> ${larryAfterMerge.ppbr}, solo ${soloBeforeMerge.ppbr} -> ${soloAfterMerge.ppbr}`);
+    const mergeAgain = await req('POST', '/api/admin/merge-players', { playerId: freshP.id, phone: '480-555-0103', fromPlayerId: adds[2].id });
+    check('merge: a second merge finds nothing left to restore', mergeAgain.status === 400);
+
     // 12. Pickup formula (Dec 8, 2026): win-first blend on a DUPR-mirror base.
     // A win never lowers a rating, a loss never raises one; mismatched games
     // taper instead of freezing (no more DUPR 0.5 rule); upsets count in full.
