@@ -501,6 +501,32 @@ app.post('/api/admin/merge-players', (req, res) => {
   res.json({ merged: true, gamesMoved: gameCount, gamesRebuilt: rebuilt, player: publicPlayer(getPlayer(target.id)) });
 });
 
+/* Set or fix the phone number on a player's card (admin). For cards made
+   before quick-add collected a phone, or a mistyped number: the phone is
+   the card's reclaim key, so this is how a phoneless card becomes
+   reclaimable. Gated by the CALLER's own phone number, like recompute.
+   The new number must not already belong to another active card —
+   reclaim-by-phone has to stay unambiguous. */
+app.post('/api/admin/set-phone', (req, res) => {
+  const { playerId, phone, targetPlayerId, newPhone } = req.body || {};
+  const caller = getPlayer(Number(playerId));
+  if (!caller || caller.removed_at) return bad(res, 404, 'Player not found.');
+  const digits = (s) => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (!caller.phone || digits(caller.phone) !== digits(phone)) {
+    return bad(res, 403, 'Phone number does not match that player card.');
+  }
+  const target = getPlayer(Number(targetPlayerId));
+  if (!target) return bad(res, 404, 'Target player not found.');
+  if (target.removed_at) return bad(res, 400, 'That card has been removed.');
+  const np = digits(newPhone);
+  if (np.length !== 10) return bad(res, 400, 'New phone number must be 10 digits.');
+  const clash = db.prepare('SELECT id, phone FROM players WHERE removed_at IS NULL AND id != ?').all(target.id)
+    .find(p => p.phone && digits(p.phone) === np);
+  if (clash) return bad(res, 409, 'That phone number is already on another card.');
+  db.prepare('UPDATE players SET phone = ? WHERE id = ?').run(np, target.id);
+  res.json({ ok: true, player: publicPlayer(getPlayer(target.id)) });
+});
+
 /* ---------------- crew join / roster ---------------- */
 
 /* A player's crews, with kind (crew | sesh), creator and member count —
