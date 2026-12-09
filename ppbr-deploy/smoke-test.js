@@ -61,6 +61,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const appJsRes = await req('GET', '/app.js');
     check('app.js carries the same-first-name tile disambiguation',
       appJsRes.status === 200 && appJsRes.text.includes('function tileLabels'));
+    check('award cards are shareable (tap a card, share the image)',
+      homeHtml.includes('data-award-card="pimp"') && homeHtml.includes('data-award-card="pickled"') &&
+      appJsRes.text.includes('async function shareAward') && appJsRes.text.includes('drawAwardImage'));
     const manifestRes = await fetch(BASE + '/manifest.json');
     const manifest = await manifestRes.json().catch(() => null);
     check('manifest.json serves and names PPI', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPI');
