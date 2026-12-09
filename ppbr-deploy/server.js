@@ -145,7 +145,7 @@ const phoneDigits = (v) => String(v || '').replace(/\D/g, '').replace(/^1(\d{10}
 app.post('/api/players', (req, res) => {
   const { name, officialDupr, duprId, phone } = req.body || {};
   if (!name || !String(name).trim()) return bad(res, 400, 'Please enter your name.');
-  if (!validDupr(officialDupr)) return bad(res, 400, 'Please enter your official DUPR (a number like 3.85).');
+  if (!validDupr(officialDupr)) return bad(res, 400, 'Please enter your current rating (a number like 3.85).');
   if (phoneDigits(phone).length < 7) return bad(res, 400, 'Please enter your phone number — it is how you get your card back on any phone or browser.');
   /* One card per phone number: if this number already has a card, don't make
      a duplicate — tell the client so it can offer to load the existing card.
@@ -167,11 +167,11 @@ app.post('/api/players', (req, res) => {
   ).run(String(name).trim(), dupr, duprId ? String(duprId).trim() : null, phone ? String(phone).trim() : null, dupr, dupr, ts);
   const id = Number(info.lastInsertRowid);
   db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, NULL, ?, NULL, ?, ?, ?)')
-    .run(id, 'baseline', dupr, 'Starting baseline from official DUPR', ts);
+    .run(id, 'baseline', dupr, 'Starting baseline from self-reported rating', ts);
   res.status(201).json({ player: publicPlayer(getPlayer(id)) });
 });
 
-/* Reclaim an existing card on a new phone/browser: match by DUPR ID and/or
+/* Reclaim an existing card on a new phone/browser: match by legacy rating ID and/or
    phone number from the card. If both are given, both must match. */
 app.post('/api/players/reclaim', (req, res) => {
   const { duprId, phone } = req.body || {};
@@ -281,18 +281,18 @@ app.post('/api/players/:id/rebaseline', (req, res) => {
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const { officialDupr } = req.body || {};
-  if (!validDupr(officialDupr)) return bad(res, 400, 'Enter your current official DUPR (a number like 3.85).');
+  if (!validDupr(officialDupr)) return bad(res, 400, 'Enter your current rating (a number like 3.85).');
   const dupr = round3(Number(officialDupr));
   const ts = nowIso();
   tx(() => {
     db.prepare('UPDATE players SET official_dupr = ?, ppbr = ?, baseline_ppbr = ? WHERE id = ?')
       .run(dupr, dupr, dupr, p.id);
     db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, NULL, ?, ?, ?, ?, ?)')
-      .run(p.id, 'rebaseline', p.ppbr, dupr, 'Rebaselined to current official DUPR', ts);
+      .run(p.id, 'rebaseline', p.ppbr, dupr, 'Rebaselined to current self-reported rating', ts);
     const crews = db.prepare('SELECT crew_id FROM crew_members WHERE player_id = ?').all(p.id);
     for (const c of crews) {
       db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(c.crew_id, p.id, 'rebaseline', `${p.name} rebaselined to their official DUPR (${dupr.toFixed(2)})`, ts);
+        .run(c.crew_id, p.id, 'rebaseline', `${p.name} rebaselined to their current rating (${dupr.toFixed(2)})`, ts);
     }
   });
   res.json({ player: publicPlayer(getPlayer(p.id)) });
@@ -476,7 +476,7 @@ app.post('/api/admin/merge-players', (req, res) => {
     .get(source.id, source.id, source.id, source.id).n;
   if (!gameCount) return bad(res, 400, 'That removed card has no games to restore.');
   const oldBaseline = source.baseline_ppbr;
-  const crewIds = db.prepare('SELECT DISTINCT crew_id AS id FROM games WHERE a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?')
+  const crewIds = db.prepare('SELECT DISTINCT crew_id AS id FROM games WHERE crew_id IS NOT NULL AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)')
     .all(source.id, source.id, source.id, source.id).map(r => r.id);
   tx(() => {
     db.prepare('UPDATE players SET baseline_ppbr = ?, official_dupr = ? WHERE id = ?')
@@ -870,7 +870,7 @@ app.post('/api/crews/:id/quickadd', (req, res) => {
   if (!crew) return bad(res, 404, 'Crew not found.');
   const { name, officialDupr, phone } = req.body || {};
   if (!name || !String(name).trim()) return bad(res, 400, 'Enter the player\'s name.');
-  if (!validDupr(officialDupr)) return bad(res, 400, 'Enter their official DUPR (a number like 3.85).');
+  if (!validDupr(officialDupr)) return bad(res, 400, 'Enter their current rating (a number like 3.85).');
   if (phoneDigits(phone).length < 7) return bad(res, 400, 'Enter their phone number — it\'s how they\'ll get into their card from Welcome back, and it stops duplicate cards.');
   const clean = String(name).trim();
   const wantDigits = phoneDigits(phone);
@@ -901,7 +901,7 @@ app.post('/api/crews/:id/quickadd', (req, res) => {
     ).run(clean, dupr, String(phone).trim(), dupr, dupr, ts);
     const pid = Number(info.lastInsertRowid);
     db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, NULL, ?, NULL, ?, ?, ?)')
-      .run(pid, 'baseline', dupr, 'Starting baseline from official DUPR (added courtside)', ts);
+      .run(pid, 'baseline', dupr, 'Starting baseline from self-reported rating (added courtside)', ts);
     db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(crew.id, pid, ts);
     db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(crew.id, pid, 'join', `${clean} was added to ${crew.name}`, ts);
@@ -980,32 +980,68 @@ function gameView(g, viewerId) {
 }
 
 app.post('/api/games', (req, res) => {
-  const { crewId, submittedBy, partnerId, opp1Id, opp2Id, scoreMine, scoreOpp } = req.body || {};
-  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(crewId));
-  if (!crew) return bad(res, 404, 'Crew not found.');
-  if (crew.ended_at) return bad(res, 400, 'This sesh has ended — its final breakdown is locked in. Start a new sesh or switch crews to keep logging.');
-  const me = getPlayer(Number(submittedBy));
-  const partner = getPlayer(Number(partnerId));
-  const o1 = getPlayer(Number(opp1Id));
-  const o2 = getPlayer(Number(opp2Id));
-  if (!me || !partner || !o1 || !o2) return bad(res, 400, 'Pick your partner and both opponents first.');
+  const { crewId, submittedBy, partnerId, opp1Id, opp2Id, scoreMine, scoreOpp,
+    a1Id, a2Id, b1Id, b2Id } = req.body || {};
+  /* crewId is OPTIONAL: absent/null means a crew-less "quick game" — a
+     one-off game (e.g. at the park) between any four active cardholders.
+     Quick games move PPIs, history and lifetime stats exactly like crew
+     games, but they belong to no crew: they never appear in any crew's
+     awards, sesh breakdown, award history, or activity feed (all of those
+     are computed strictly from games with that crew's id). */
+  let crew = null;
+  if (crewId !== undefined && crewId !== null && crewId !== '') {
+    crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(crewId));
+    if (!crew) return bad(res, 404, 'Crew not found.');
+    if (crew.ended_at) return bad(res, 400, 'This sesh has ended — its final breakdown is locked in. Start a new sesh or switch crews to keep logging.');
+  }
+  /* The four players: either the explicit a1/a2/b1/b2 form (submitter must
+     be one of the four) or the usual form where the submitter IS a1 and
+     names a partner and two opponents. */
+  let me, partner, o1, o2;
+  if (a1Id !== undefined || a2Id !== undefined || b1Id !== undefined || b2Id !== undefined) {
+    const tA = [getPlayer(Number(a1Id)), getPlayer(Number(a2Id))];
+    const tB = [getPlayer(Number(b1Id)), getPlayer(Number(b2Id))];
+    if ([...tA, ...tB].some(p => !p)) return bad(res, 400, 'Pick all four players first.');
+    const submitter = getPlayer(Number(submittedBy));
+    if (!submitter || ![...tA, ...tB].some(p => p.id === submitter.id)) {
+      return bad(res, 403, 'Only one of the four players in a game can log it.');
+    }
+    // Re-anchor on the submitter: their team becomes team A (scoreMine is
+    // the submitter's team's score), the submitter is stored as a1.
+    const myTeam = tA.some(p => p.id === submitter.id) ? tA : tB;
+    const theirTeam = myTeam === tA ? tB : tA;
+    me = submitter;
+    partner = myTeam.find(p => p.id !== submitter.id);
+    [o1, o2] = theirTeam;
+  } else {
+    me = getPlayer(Number(submittedBy));
+    partner = getPlayer(Number(partnerId));
+    o1 = getPlayer(Number(opp1Id));
+    o2 = getPlayer(Number(opp2Id));
+    if (!me || !partner || !o1 || !o2) return bad(res, 400, 'Pick your partner and both opponents first.');
+  }
   const ids = [me.id, partner.id, o1.id, o2.id];
   if (new Set(ids).size !== 4) return bad(res, 400, 'The four players in a game must all be different people.');
+  if ([me, partner, o1, o2].some(p => p.removed_at)) {
+    return bad(res, 400, 'All four players must have an active PPI card — one of these cards has been removed.');
+  }
   const sm = Number(scoreMine), so = Number(scoreOpp);
   if (!Number.isInteger(sm) || !Number.isInteger(so) || sm < 0 || so < 0 || sm > 99 || so > 99) {
     return bad(res, 400, 'Enter both scores.');
   }
   if (sm === so) return bad(res, 400, 'A pickleball game can\'t end in a tie — check the score.');
-  for (const id of ids) {
-    const m = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, id);
-    if (!m) return bad(res, 400, 'All four players must be in this crew.');
+  if (crew) {
+    for (const id of ids) {
+      const m = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, id);
+      if (!m) return bad(res, 400, 'All four players must be in this crew.');
+    }
   }
   const deltas = computeDeltas({ a1: me, a2: partner, b1: o1, b2: o2 }, sm, so);
   const ts = nowIso();
   const gameId = tx(() => {
     const info = db.prepare(
       'INSERT INTO games (crew_id, a1, a2, b1, b2, score_a, score_b, submitted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(crew.id, me.id, partner.id, o1.id, o2.id, sm, so, me.id, ts);
+    ).run(crew ? crew.id : null, me.id, partner.id, o1.id, o2.id, sm, so, me.id, ts);
     const gid = Number(info.lastInsertRowid);
     for (const p of [me, partner, o1, o2]) {
       const d = round3(deltas[p.id]);
@@ -1015,8 +1051,10 @@ app.post('/api/games', (req, res) => {
       db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(p.id, gid, 'game', p.ppbr, after, `Game vs ${p.id === me.id || p.id === partner.id ? `${o1.name} & ${o2.name}` : `${me.name} & ${partner.name}`} (${sm}–${so})`, ts);
     }
-    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(crew.id, me.id, 'game', `${me.name} & ${partner.name} vs ${o1.name} & ${o2.name} — ${sm}–${so}`, ts);
+    if (crew) {
+      db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(crew.id, me.id, 'game', `${me.name} & ${partner.name} vs ${o1.name} & ${o2.name} — ${sm}–${so}`, ts);
+    }
     return gid;
   });
   const g = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId);
@@ -1053,8 +1091,10 @@ app.post('/api/games/:id/veto', (req, res) => {
         .run(pl.id, g.id, 'veto_reversal', pl.ppbr, after, `Game #${g.id} voided by ${p.name} — rating change reversed`, ts);
     }
     db.prepare("UPDATE games SET status = 'voided', voided_by = ?, voided_at = ? WHERE id = ?").run(p.id, ts, g.id);
-    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(g.crew_id, p.id, 'veto', `${p.name} voided game #${g.id} ("Don't count this game") — ratings reversed for all four players`, ts);
+    if (g.crew_id) {
+      db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(g.crew_id, p.id, 'veto', `${p.name} voided game #${g.id} ("Don't count this game") — ratings reversed for all four players`, ts);
+    }
   });
   const updated = db.prepare('SELECT * FROM games WHERE id = ?').get(g.id);
   res.json({ game: gameView(updated, p.id) });
@@ -1083,8 +1123,10 @@ app.post('/api/games/:id/unveto', (req, res) => {
         .run(pl.id, g.id, 'veto_restore', pl.ppbr, after, `Game #${g.id} veto undone by ${p.name} — rating change restored`, ts);
     }
     db.prepare("UPDATE games SET status = 'counted', voided_by = NULL, voided_at = NULL WHERE id = ?").run(g.id);
-    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(g.crew_id, p.id, 'unveto', `${p.name} undid the veto on game #${g.id} — the game counts again, ratings restored for all four players`, ts);
+    if (g.crew_id) {
+      db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(g.crew_id, p.id, 'unveto', `${p.name} undid the veto on game #${g.id} — the game counts again, ratings restored for all four players`, ts);
+    }
   });
   const updated = db.prepare('SELECT * FROM games WHERE id = ?').get(g.id);
   res.json({ game: gameView(updated, p.id) });

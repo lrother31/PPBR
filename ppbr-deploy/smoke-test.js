@@ -461,8 +461,18 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     }
     check('recompute under the same engine reproduces every PPI and game count', recomputeStable);
     const homeHtml2 = await (await fetch(BASE + '/')).text();
-    check('home page carries the PPI vs DUPR explainer',
-      homeHtml2.includes('How is PPI different from DUPR?') && homeHtml2.includes('purpose-built for pickup'));
+    check('home page carries the how-PPI-is-calculated explainer',
+      homeHtml2.includes('How is PPI calculated?') && homeHtml2.includes('purpose-built for pickup'));
+    // Dec 9, 2026 de-branding (Larry): the app never names any specific
+    // rating organization — no 'DUPR' string anywhere in the served client.
+    check('de-branding: home page never names a rating organization',
+      !homeHtml2.includes('DUPR'));
+    const appJsTextDb = await (await fetch(BASE + '/app.js')).text();
+    check('de-branding: app.js never names a rating organization',
+      !appJsTextDb.includes('DUPR'));
+    check('why-PPI page exists and is linked from home',
+      homeHtml2.includes('id="view-why"') && homeHtml2.includes('Why PPI exists')
+      && homeHtml2.includes('id="btn-why"') && homeHtml2.includes('for the rest of us'));
 
     // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
     // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;
@@ -644,6 +654,136 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       homeHtml.includes('id="pv-add"') && homeHtml.includes('id="dir-invite-toggle"') &&
       homeHtml.includes('id="dir-invite-body"') &&
       homeHtml.indexOf('id="dir-invite-toggle"') < homeHtml.indexOf('id="dir-query"'));
+
+    // 18. Quick picker + crew-less Quick Games (Dec 9, 2026): the picker is
+    // a step INSIDE the existing Log view (no new tab/button); choosing
+    // "Log a quick game" logs a one-off game with crew_id NULL between any
+    // four active cardholders, found by searching the whole directory.
+    const homeHtml3 = await (await fetch(BASE + '/')).text();
+    const appJs3 = await (await fetch(BASE + '/app.js')).text();
+    check('quick picker: lives inside the existing Log view, tab bar unchanged (4 tabs)',
+      homeHtml3.includes('id="log-picker-card"') && homeHtml3.includes('id="log-pick-quick"') &&
+      homeHtml3.includes('Log a quick game') && homeHtml3.includes('id="log-change-context"') &&
+      (homeHtml3.match(/data-view=/g) || []).length === 4 &&
+      appJs3.includes('function pickLogQuick') && appJs3.includes('function pickLogCrew'));
+    check('quick game flow: partner/opponent steps search the directory, no-card hint points at /join',
+      homeHtml3.includes('id="qg-partner-search"') && homeHtml3.includes('id="qg-opp-search"') &&
+      homeHtml3.includes('Step 1 — Find your partner') && homeHtml3.includes('Step 2 — Find your two opponents') &&
+      appJs3.includes('runQuickSearch') && appJs3.includes('ppbr.onrender.com/join'));
+    // Confirmations (Dec 9, 2026): removing your card and vetoing a game
+    // both ask first via a modal; the destructive call only happens after
+    // Yes. Undo-veto gets NO modal.
+    check('confirm: veto asks "Are you sure" in a modal before calling the veto endpoint',
+      homeHtml3.includes('id="veto-modal"') && homeHtml3.includes('Are you sure you want to veto this game?') &&
+      homeHtml3.includes('id="veto-yes"') && homeHtml3.includes('id="veto-no"') &&
+      appJs3.includes('pendingVetoId') && appJs3.includes('async function doVeto'));
+    check('confirm: undo-veto does NOT route through the veto modal',
+      !appJs3.slice(appJs3.indexOf('async function unvetoGame'), appJs3.indexOf('async function unvetoGame') + 700).includes('veto-modal'));
+    check('confirm: removing your card asks first and explains games stay saved / restorable by phone',
+      homeHtml3.includes('id="remove-modal"') &&
+      homeHtml3.includes('Are you sure you want to delete your player card?') &&
+      homeHtml3.includes('your games stay saved') && homeHtml3.includes('same phone number') &&
+      homeHtml3.includes('Yes, delete my card') && homeHtml3.includes('id="remove-cancel"') &&
+      appJs3.includes("$('remove-modal').classList.remove('hidden')"));
+
+    const qDefs = [['Quick Ann', 3.50, '480-555-0311'], ['Quick Ben', 3.60, '480-555-0312'],
+      ['Quick Cat', 3.70, '480-555-0313'], ['Quick Dan', 3.80, '480-555-0314'], ['Quick Eve', 3.55, '480-555-0315']];
+    const qP = [];
+    for (const [name, d, phone] of qDefs) {
+      const r = await req('POST', '/api/players', { name, officialDupr: d, phone });
+      qP.push(r.json.player);
+    }
+    const [qA, qB, qC, qD, qE] = qP;
+    check('quick game setup: five cardholders created with no crew at all',
+      qP.every(p => !!p) && ((await req('GET', `/api/players/${qA.id}`)).json.crews || []).length === 0);
+    const qBefore = {};
+    for (const p of [qA, qB, qC, qD]) qBefore[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+    const qg1 = await req('POST', '/api/games', {
+      submittedBy: qA.id, partnerId: qB.id, opp1Id: qC.id, opp2Id: qD.id, scoreMine: 11, scoreOpp: 6,
+    });
+    check('quick game: created with NO crewId, counts immediately, crewId is null',
+      qg1.status === 201 && qg1.json.game.status === 'counted' && qg1.json.game.crewId === null,
+      JSON.stringify(qg1.json).slice(0, 200));
+    let qMoved = true; const qAfter = {};
+    for (const p of [qA, qB, qC, qD]) {
+      qAfter[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+      if (qAfter[p.id] === qBefore[p.id]) qMoved = false;
+    }
+    check('quick game: all four PPIs moved, winners up and losers down',
+      qMoved && qAfter[qA.id] > qBefore[qA.id] && qAfter[qB.id] > qBefore[qB.id] &&
+      qAfter[qC.id] < qBefore[qC.id] && qAfter[qD.id] < qBefore[qD.id],
+      JSON.stringify(qAfter));
+    const qHist = await req('GET', `/api/players/${qA.id}/history`);
+    check('quick game: rating history row written for the game',
+      qHist.json.history.some(r => r.type === 'game' && r.gameId === qg1.json.game.id));
+    const qStats = (await req('GET', `/api/players/${qA.id}`)).json.player.stats;
+    check('quick game: lifetime stats include it (1 win, 11–6 points)',
+      !!qStats && qStats.wins === 1 && qStats.pointsFor === 11 && qStats.pointsAgainst === 6);
+    const qGamesList = await req('GET', `/api/players/${qA.id}/games`);
+    const qgv = qGamesList.json.games.find(g => g.id === qg1.json.game.id);
+    check('quick game: shows in the player\'s games with veto available', !!qgv && qgv.canVeto === true);
+
+    // Leak test: a quick game SHUTOUT played by four Ocotillo Crew members
+    // must not touch that crew's awards, award history, or activity feed.
+    const crewBeforeQ = await req('GET', `/api/crews/${crewId}`);
+    const picklesBeforeQ = ((crewBeforeQ.json.dailyPickles || []).find(d => d.date === crewBeforeQ.json.surgeToday) || { games: [] }).games.length;
+    const q2Before = {};
+    for (const p of [larry, adds[0], adds[1], fourth]) q2Before[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+    const qg2 = await req('POST', '/api/games', {
+      submittedBy: larry.id, partnerId: adds[0].id, opp1Id: adds[1].id, opp2Id: fourth.id, scoreMine: 11, scoreOpp: 0,
+    });
+    check('quick game: shutout between crew members logs fine with no crewId',
+      qg2.status === 201 && qg2.json.game.crewId === null);
+    const q2After = {};
+    for (const p of [larry, adds[0], adds[1], fourth]) q2After[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+    check('quick game: the four members\' PPIs still moved (it counts — just not for the crew)',
+      [larry, adds[0], adds[1], fourth].every(p => q2After[p.id] !== q2Before[p.id]));
+    const crewAfterQ = await req('GET', `/api/crews/${crewId}`);
+    const picklesAfterQ = ((crewAfterQ.json.dailyPickles || []).find(d => d.date === crewAfterQ.json.surgeToday) || { games: [] }).games.length;
+    check('quick game: crew awards, award history and activity are completely untouched',
+      picklesAfterQ === picklesBeforeQ &&
+      JSON.stringify(crewAfterQ.json.dailyMovers) === JSON.stringify(crewBeforeQ.json.dailyMovers) &&
+      JSON.stringify(crewAfterQ.json.awardHistory) === JSON.stringify(crewBeforeQ.json.awardHistory) &&
+      crewAfterQ.json.activity.length === crewBeforeQ.json.activity.length,
+      `pickles ${picklesBeforeQ}->${picklesAfterQ}, activity ${crewBeforeQ.json.activity.length}->${crewAfterQ.json.activity.length}`);
+
+    // Veto + undo-veto work on a quick game exactly like a crew game.
+    const qVeto = await req('POST', `/api/games/${qg2.json.game.id}/veto`, { playerId: adds[1].id });
+    check('quick game: veto by one of the four succeeds', qVeto.status === 200 && qVeto.json.game.status === 'voided');
+    let qReversed = true;
+    for (const p of [larry, adds[0], adds[1], fourth]) {
+      const now = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+      if (Math.abs(now - q2Before[p.id]) > 0.0005) qReversed = false;
+    }
+    check('quick game: veto reversed all four PPIs', qReversed);
+    const qUnveto = await req('POST', `/api/games/${qg2.json.game.id}/unveto`, { playerId: adds[1].id });
+    check('quick game: undo-veto by the vetoer succeeds', qUnveto.status === 200 && qUnveto.json.game.status === 'counted');
+    let qRestored = true;
+    for (const p of [larry, adds[0], adds[1], fourth]) {
+      const now = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
+      if (Math.abs(now - q2After[p.id]) > 0.0005) qRestored = false;
+    }
+    check('quick game: undo-veto restored all four PPIs', qRestored);
+
+    // A submitter who is not one of the four players cannot log the game.
+    const npGame = await req('POST', '/api/games', {
+      a1Id: qA.id, a2Id: qB.id, b1Id: qC.id, b2Id: qD.id, submittedBy: qE.id, scoreMine: 11, scoreOpp: 5,
+    });
+    check('quick game: non-participant submitter rejected', npGame.status === 403, JSON.stringify(npGame.json).slice(0, 160));
+    const partGame = await req('POST', '/api/games', {
+      a1Id: qA.id, a2Id: qB.id, b1Id: qC.id, b2Id: qD.id, submittedBy: qB.id, scoreMine: 11, scoreOpp: 8,
+    });
+    check('quick game: a participant (a2) can log via the explicit form, teams preserved',
+      partGame.status === 201 && partGame.json.game.teamA.includes(qA.name) && partGame.json.game.teamA.includes(qB.name),
+      JSON.stringify(partGame.json).slice(0, 200));
+
+    // A removed player's card cannot be used in a quick game.
+    const tempQ = await req('POST', '/api/players', { name: 'Quick Temp', officialDupr: 3.3, phone: '480-555-0316' });
+    await req('DELETE', `/api/players/${tempQ.json.player.id}`);
+    const rmGame = await req('POST', '/api/games', {
+      submittedBy: qA.id, partnerId: qB.id, opp1Id: qC.id, opp2Id: tempQ.json.player.id, scoreMine: 11, scoreOpp: 5,
+    });
+    check('quick game: a removed player is rejected', rmGame.status === 400, JSON.stringify(rmGame.json).slice(0, 160));
   } finally {
     server.kill('SIGTERM');
     await sleep(300);
