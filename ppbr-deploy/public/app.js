@@ -817,7 +817,7 @@ function renderCrew() {
   delBtn.classList.toggle('hidden', crew.createdBy !== (me && me.id));
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
-  $('roster-title').textContent = `${crew.name} roster`;
+  $('roster-title').textContent = `${crew.name} roster (${crewDetail.roster.length})`;
   const wrap = $('roster');
   wrap.innerHTML = '';
   if (!crewDetail.roster.length) {
