@@ -123,35 +123,33 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const badJoin = await req('POST', '/api/crews/join', { playerId: larry.id, code: 'NOPE-123' });
     check('bad join code rejected', badJoin.status === 404);
 
-    // 5. Quick-add three more players courtside
+    // 5. Three more players sign THEMSELVES up and join with the crew code.
+    // (Dec 9, 2026: quick-add was removed at Larry's direction — nobody can
+    // add another person; the only way in is your own card + joining yourself.)
     const crewId = join.json.crew.id;
     const adds = [];
     for (const [name, dupr, phone] of [['Test Player One', 3.42, '480-555-0101'], ['Test Player Two', 3.87, '480-555-0102'], ['Test Player Three', 4.21, '480-555-0103']]) {
-      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: dupr, phone });
-      check(`quick-add ${name}`, r.status === 201 && r.json.existing === false);
-      adds.push(r.json.player);
+      const c = await req('POST', '/api/players', { name, officialDupr: dupr, phone });
+      check(`self sign-up ${name}`, c.status === 201);
+      const j = await req('POST', '/api/crews/join', { playerId: c.json.player.id, code: 'OCOTILLO-PPBR' });
+      check(`${name} joins the crew himself with the code`, j.status === 201);
+      adds.push(c.json.player);
     }
-    // duplicate prevention (case-insensitive)
-    const dupAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'test player one', officialDupr: 3.42, phone: '480-555-0142' });
-    check('duplicate quick-add returns existing player', dupAdd.json.existing === true && dupAdd.json.player.id === adds[0].id);
     const crewAfter = await req('GET', `/api/crews/${crewId}`);
     check('roster has exactly 4 players', crewDetailCount(crewAfter) === 4);
     function crewDetailCount(r) { return r.json.roster.length; }
 
-    // Quick-add now carries a phone: required, reclaimable, and it finds an
-    // existing card instead of duplicating it (Dec 8, 2026).
-    const noPhoneAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'No Phone Nora', officialDupr: 3.5 });
-    check('quick-add without a phone is rejected', noPhoneAdd.status === 400);
     const reclaimQuick = await req('POST', '/api/players/reclaim', { phone: '4805550102' });
-    check('a quick-added card can be reclaimed from Welcome back by phone',
+    check('a self-created card can be reclaimed from Welcome back by phone',
       reclaimQuick.status === 200 && reclaimQuick.json.player.id === adds[1].id);
+    const qaGone = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'No Phone Nora', officialDupr: 3.5, phone: '480-555-0199' });
+    check('quick-add endpoint is gone (nobody can add another person)', qaGone.status === 404);
     const solo = await req('POST', '/api/players', { name: 'Solo Cardholder', officialDupr: 3.9, phone: '480-555-0150' });
     check('solo card created outside the crew', solo.status === 201);
-    const matchAdd = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'Solo Cardholder', officialDupr: 3.9, phone: '(480) 555-0150' });
-    check('quick-add with a known phone finds the existing card instead of duplicating it',
-      matchAdd.status === 200 && matchAdd.json.matchedByPhone === true && matchAdd.json.player.id === solo.json.player.id);
+    const soloJoin = await req('POST', '/api/crews/join', { playerId: solo.json.player.id, code: 'OCOTILLO-PPBR' });
+    check('the solo cardholder joins the crew himself with the code', soloJoin.status === 201);
     const crewAfterMatch = await req('GET', `/api/crews/${crewId}`);
-    check('the matched card joined the crew (roster 5)', crewDetailCount(crewAfterMatch) === 5);
+    check('the self-joined card is on the roster (roster 5)', crewDetailCount(crewAfterMatch) === 5);
 
     // 6. Tie score rejected before submit
     const tie = await req('POST', '/api/games', {
@@ -488,9 +486,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
     // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;
     // ending a sesh (creator only) locks its breakdown and blocks logging.
-    const q4 = await req('POST', `/api/crews/${crewId}/quickadd`, { name: 'Test Player Four', officialDupr: 3.5, phone: '480-555-0104' });
-    check('crews: fourth active player quick-added for crew tests', q4.status === 201 && !!q4.json.player);
-    const fourth = q4.json.player;
+    const q4c = await req('POST', '/api/players', { name: 'Test Player Four', officialDupr: 3.5, phone: '480-555-0104' });
+    const q4j = await req('POST', '/api/crews/join', { playerId: q4c.json.player.id, code: 'OCOTILLO-PPBR' });
+    check('crews: fourth active player signed up and joined for crew tests', q4j.status === 201 && !!q4c.json.player);
+    const fourth = q4c.json.player;
     const cc1 = await req('POST', '/api/crews', { playerId: larry.id, name: 'Tuesday Night Crew', kind: 'crew' });
     check('crews: Larry creates a regular crew with its own join code',
       cc1.status === 201 && !!cc1.json.crew && !!cc1.json.crew.joinCode && cc1.json.crew.joinCode !== 'OCOTILLO-PPBR',
@@ -558,7 +557,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       (leaveView.json.roster || []).some(p => p.id === larry.id) &&
       Math.abs(ppiAfterLeave - ppiBeforeLeave) < 0.0005);
 
-    // Member picker: search your other crews by name, tap to add.
+    // Member picker: search your other crews by name, tap to add. (Kept
+    // Dec 9, 2026: adding an EXISTING cardholder to a crew is fine — what
+    // Larry removed is creating a brand-new card for someone else.)
     const freshId = ccFresh.json.crew.id;
     const firstLetter = adds[0].name.trim()[0];
     const search = await req('GET', `/api/players/search?by=${larry.id}&q=${encodeURIComponent(firstLetter)}`);
@@ -621,7 +622,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const bpNames = ['Partner Subject', 'Partner Alpha', 'Partner Bravo', 'Partner Opp One', 'Partner Opp Two'];
     const bpP = [];
     for (const [i, name] of bpNames.entries()) {
-      const r = await req('POST', `/api/crews/${crewId}/quickadd`, { name, officialDupr: 3.5, phone: `480-555-021${i}` });
+      const r = await req('POST', '/api/players', { name, officialDupr: 3.5, phone: `480-555-021${i}` });
+      await req('POST', '/api/crews/join', { playerId: r.json.player.id, code: 'OCOTILLO-PPBR' });
       bpP.push(r.json.player);
     }
     const [bS, bA, bB, bO1, bO2] = bpP;
@@ -654,7 +656,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const dirB = await req('POST', '/api/players', { name: 'Dir Bob', officialDupr: 3.6, phone: '480-555-0202' });
     const dirCrew = await req('POST', '/api/crews', { playerId: dirA.json.player.id, name: 'Dir Test Crew', kind: 'crew' });
     const dirAdd = await req('POST', `/api/crews/${dirCrew.json.crew.id}/add-member`, { playerId: dirA.json.player.id, memberId: dirB.json.player.id });
-    check('directory: a crew member can add ANY cardholder (no shared crew required)',
+    check('directory: a crew member can add ANY existing cardholder (no shared crew required)',
       dirAdd.status === 201 || (dirAdd.status === 200 && !dirAdd.json.alreadyMember), JSON.stringify(dirAdd.json).slice(0, 160));
     const genJoinPage = await fetch(BASE + '/join');
     const genJoinHtml = await genJoinPage.text();
@@ -674,6 +676,10 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('Share-my-trend and Check-in buttons are gone from the player card',
       !homeHtml.includes('btn-share-trend') && !homeHtml.includes('btn-checkin') &&
       !appJsRes.text.includes('btn-share-trend') && !appJsRes.text.includes('btn-checkin'));
+    check('No create-a-card-for-someone-else UI (Add a regular + courtside quick-add gone; existing-cardholder adds stay)',
+      !homeHtml.includes('Add a regular') && !homeHtml.includes('id="qa-add"') && !homeHtml.includes('id="ar-add"') &&
+      !homeHtml.includes('quickadd') && !appJsRes.text.includes('quickadd') &&
+      homeHtml.includes('Add from your other crews') && appJsRes.text.includes('add-member'));
     check('Player card meta shows join date + games (no crew list)',
       appJsRes.text.includes('fmtDate') && appJsRes.text.includes('Joined ${fmtDate(me.createdAt)}') &&
       appJsRes.text.includes('Joined ${fmtDate(p.createdAt)}') && !appJsRes.text.includes('crewNames} •'));
