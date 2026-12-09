@@ -14,6 +14,18 @@ let myGames = [];
 let myHistory = [];
 let graphMode = 'day';    // 'day' is the DEFAULT view
 let picks = { partner: null, opps: [] };
+/* Log-flow context: null = the picker step is showing (choose a crew/sesh
+   or a quick game first). {type:'crew'} logs into the current crew with the
+   roster-tile flow; {type:'quick'} is a crew-less one-off game where the
+   partner and opponents are found by searching the whole player directory.
+   The picker lives INSIDE this existing Log view — no new tab or button. */
+let logContext = null;
+let qPicks = { partner: null, opps: [] };
+let qPartnerResults = [];
+let qOppResults = [];
+let qKnown = new Map(); // id -> player, so picked players keep their names after the search changes
+let qPartnerTimer = null;
+let qOppTimer = null;
 let pendingJoinCode = null;
 let generalSignup = false;
 let playerBackView = 'crew';
@@ -30,7 +42,7 @@ function updateInstallBtn() {
   if (b) b.classList.toggle('hidden', isStandalone());
 }
 
-const DISCLAIMER_SHORT = 'PPI is unofficial — games logged here never affect your official DUPR.';
+const DISCLAIMER_SHORT = 'PPI is unofficial — games logged here never affect any official rating.';
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -147,10 +159,11 @@ async function refreshAll() {
 /* ================= VIEWS ================= */
 
 function switchView(name) {
-  for (const v of ['home', 'log', 'crew', 'players', 'player', 'explainer']) {
+  for (const v of ['home', 'log', 'crew', 'players', 'player', 'explainer', 'why']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
   if (name === 'players') renderDirectory();
+  if (name === 'log') { logContext = null; renderLog(); } // opening the Log flow always starts at the picker
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   window.scrollTo({ top: 0 });
 }
@@ -241,8 +254,19 @@ function renderGames() {
   }
 }
 
-async function vetoGame(gameId) {
-  if (!confirm("Void this game for everyone? The rating changes will be reversed for all four players. No reason needed.")) return;
+/* Veto asks first (quick Yes/No modal) — the veto endpoint is only called
+   after Yes. Undo-veto deliberately has NO such modal step added. */
+let pendingVetoId = null;
+function vetoGame(gameId) {
+  pendingVetoId = gameId;
+  $('veto-modal').classList.remove('hidden');
+}
+
+async function doVeto() {
+  const gameId = pendingVetoId;
+  pendingVetoId = null;
+  $('veto-modal').classList.add('hidden');
+  if (!gameId) return;
   try {
     await api(`/api/games/${gameId}/veto`, { method: 'POST', body: { playerId: me.id } });
     toast('Game voided — ratings reversed for all four players.');
@@ -421,6 +445,36 @@ function slotText() {
 }
 
 function renderLog() {
+  const pickerCard = $('log-picker-card'), pickCard = $('log-pick-card'), scoreCard = $('log-score-card');
+  if (!logContext) {
+    // Picker step: choose where this game belongs before picking players.
+    pickerCard.classList.remove('hidden');
+    pickCard.classList.add('hidden');
+    scoreCard.classList.add('hidden');
+    const list = $('log-picker-list');
+    if (!myCrews.length) {
+      list.innerHTML = '<p class="muted">You\'re not in any crews yet — start one on the Crew tab, or log a quick game below.</p>';
+    } else {
+      list.innerHTML = myCrews.map(c => `
+        <button class="crew-row" data-log-crew-id="${c.id}">
+          <span class="crew-row-name">${c.kind === 'sesh' ? '⚡' : '👥'} ${c.name}</span>
+          <span class="muted small">${c.memberCount} player${c.memberCount === 1 ? '' : 's'}${c.endedAt ? ' • ended' : ''}</span>
+        </button>`).join('');
+      list.querySelectorAll('[data-log-crew-id]').forEach(b =>
+        b.addEventListener('click', () => pickLogCrew(Number(b.dataset.logCrewId))));
+    }
+    return;
+  }
+  pickerCard.classList.add('hidden');
+  pickCard.classList.remove('hidden');
+  scoreCard.classList.remove('hidden');
+  const isQuick = logContext.type === 'quick';
+  $('log-context-name').textContent = isQuick
+    ? '⚡ Quick game — no crew'
+    : `${currentCrew() && currentCrew().kind === 'sesh' ? '⚡' : '👥'} Logging in: ${currentCrew() ? currentCrew().name : ''}`;
+  $('log-crew-flow').classList.toggle('hidden', isQuick);
+  $('log-quick-flow').classList.toggle('hidden', !isQuick);
+  if (isQuick) { renderQuickFlow(); return; }
   const partnerTiles = $('partner-tiles'), oppTiles = $('opp-tiles');
   partnerTiles.innerHTML = ''; oppTiles.innerHTML = '';
   if (!crewDetail) {
@@ -438,6 +492,106 @@ function renderLog() {
     partnerTiles.appendChild(tileFor(p, 'partner'));
     oppTiles.appendChild(tileFor(p, 'opp'));
   }
+}
+
+async function pickLogCrew(id) {
+  const crew = myCrews.find(c => c.id === id);
+  if (crew && crew.endedAt) { toast('That sesh has ended — its breakdown is locked in. Pick another crew, or log a quick game.'); return; }
+  logContext = { type: 'crew' };
+  picks = { partner: null, opps: [] };
+  await selectCrew(id); // sets the current crew (ppbr_crew_id) + refreshAll -> renderLog
+  renderLog();
+}
+
+function pickLogQuick() {
+  logContext = { type: 'quick' };
+  qPicks = { partner: null, opps: [] };
+  qKnown = new Map();
+  qPartnerResults = []; qOppResults = [];
+  const ps = $('qg-partner-search'), os = $('qg-opp-search');
+  if (ps) ps.value = '';
+  if (os) os.value = '';
+  renderLog();
+}
+
+function backToLogPicker() {
+  logContext = null;
+  $('log-done').classList.add('hidden');
+  $('log-error').classList.add('hidden');
+  renderLog();
+}
+
+/* ---- Quick game: find players by searching the whole directory ---- */
+
+function qTileFor(p, role, labels) {
+  const b = document.createElement('button');
+  b.className = 'tile';
+  let badge = '';
+  if (role === 'partner' && qPicks.partner === p.id) { b.classList.add('selected-partner'); badge = '<span class="badge role-partner">PARTNER</span>'; }
+  if (role === 'opp' && qPicks.opps.includes(p.id)) { b.classList.add('selected-opp'); badge = `<span class="badge role-opp">OPPONENT ${qPicks.opps.indexOf(p.id) + 1}</span>`; }
+  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${labels.get(p.id) || p.firstName}</div><div class="tile-ppbr">PPI ${fmt(p.ppbr)}</div>${badge}`;
+  b.onclick = () => pickQuickPlayer(p.id, role);
+  return b;
+}
+
+function pickQuickPlayer(id, role) {
+  if (role === 'partner') {
+    if (qPicks.partner === id) qPicks.partner = null;
+    else if (qPicks.opps.includes(id)) { toast('They\'re already picked as an opponent.'); return; }
+    else qPicks.partner = id;
+  } else {
+    if (qPicks.opps.includes(id)) qPicks.opps = qPicks.opps.filter(x => x !== id);
+    else if (qPicks.partner === id) { toast('They\'re already picked as your partner.'); return; }
+    else if (qPicks.opps.length >= 2) { toast('You already have two opponents — tap one to remove them first.'); return; }
+    else qPicks.opps.push(id);
+  }
+  renderQuickFlow();
+}
+
+function renderQuickFlow() {
+  const ps = $('qg-partner-slot'), os = $('qg-opp-slot');
+  const partnerP = qKnown.get(qPicks.partner);
+  if (qPicks.partner && partnerP) {
+    ps.innerHTML = `<strong>${partnerP.name}</strong> — PPI ${fmt(partnerP.ppbr)} <span class="badge role-partner">YOUR PARTNER</span>`;
+  } else ps.textContent = 'No partner picked yet — search below and tap their tile.';
+  if (qPicks.opps.length) {
+    const names = qPicks.opps.map(id => {
+      const p = qKnown.get(id);
+      return p ? `<strong>${p.name}</strong> — PPI ${fmt(p.ppbr)}` : 'Picked player';
+    });
+    os.innerHTML = names.join(' & ') + ' <span class="badge role-opp">OPPONENTS</span>';
+  } else os.textContent = 'No opponents picked yet — search below and tap two tiles.';
+  const renderInto = (boxId, results, role) => {
+    const box = $(boxId);
+    box.innerHTML = '';
+    if (!results.length) return;
+    // Same first-name disambiguation as the crew tiles (Chris Ho / Chris Ha).
+    const labels = tileLabels(results);
+    for (const p of results) box.appendChild(qTileFor(p, role, labels));
+  };
+  renderInto('qg-partner-results', qPartnerResults, 'partner');
+  renderInto('qg-opp-results', qOppResults, 'opp');
+}
+
+async function runQuickSearch(role) {
+  const input = $(role === 'partner' ? 'qg-partner-search' : 'qg-opp-search');
+  const msg = $(role === 'partner' ? 'qg-partner-msg' : 'qg-opp-msg');
+  const q = input.value.trim();
+  if (!q) {
+    if (role === 'partner') qPartnerResults = []; else qOppResults = [];
+    msg.textContent = '';
+    renderQuickFlow();
+    return;
+  }
+  try {
+    const d = await api(`/api/players/directory?by=${me.id}&q=${encodeURIComponent(q)}`);
+    const results = (d.results || []).filter(p => p.id !== me.id);
+    for (const p of results) qKnown.set(p.id, p);
+    if (role === 'partner') qPartnerResults = results; else qOppResults = results;
+    msg.textContent = results.length ? '' :
+      `No PPI card found for "${q}" — they need a card first. They can sign up at ppbr.onrender.com/join, then search again.`;
+  } catch (e) { msg.textContent = e.message; }
+  renderQuickFlow();
 }
 
 /* ================= CREW ================= */
@@ -844,7 +998,7 @@ function renderCrew() {
       ${avatarHtml(p)}
       <div class="roster-info">
         <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
-        <div class="muted small">DUPR ${fmt(p.officialDupr)} • ${p.gamesPlayed} games ${p.checkedInToday ? '• <span class="checkedin">CHECKED IN TODAY</span>' : ''}</div>
+        <div class="muted small">Rating ${fmt(p.officialDupr)} • ${p.gamesPlayed} games ${p.checkedInToday ? '• <span class="checkedin">CHECKED IN TODAY</span>' : ''}</div>
       </div>
       <div>
         <div class="roster-ppbr">${fmt(p.ppbr)}</div>
@@ -974,8 +1128,11 @@ async function joinCrew(code, silent = false) {
 async function submitGame() {
   const err = $('log-error');
   err.classList.add('hidden');
-  if (!currentCrew()) { err.textContent = 'Join a crew first (Crew tab).'; err.classList.remove('hidden'); return; }
-  if (!picks.partner || picks.opps.length !== 2) {
+  if (!logContext) { backToLogPicker(); return; }
+  const isQuick = logContext.type === 'quick';
+  const sel = isQuick ? qPicks : picks;
+  if (!isQuick && !currentCrew()) { err.textContent = 'Join a crew first (Crew tab).'; err.classList.remove('hidden'); return; }
+  if (!sel.partner || sel.opps.length !== 2) {
     err.textContent = 'Pick your partner and both opponents first.';
     err.classList.remove('hidden'); return;
   }
@@ -992,16 +1149,20 @@ async function submitGame() {
     const data = await api('/api/games', {
       method: 'POST',
       body: {
-        crewId: currentCrew().id, submittedBy: me.id,
-        partnerId: picks.partner, opp1Id: picks.opps[0], opp2Id: picks.opps[1],
+        ...(isQuick ? {} : { crewId: currentCrew().id }),
+        submittedBy: me.id,
+        partnerId: sel.partner, opp1Id: sel.opps[0], opp2Id: sel.opps[1],
         scoreMine: sm, scoreOpp: so,
       },
     });
     const moves = data.players.map(p => `${p.firstName} → ${fmt(p.ppbr)}`).join(' • ');
     const done = $('log-done');
-    done.textContent = `Game counted! ${sm}–${so}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`;
+    done.textContent = isQuick
+      ? `Quick game counted! ${sm}–${so}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`
+      : `Game counted! ${sm}–${so}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`;
     done.classList.remove('hidden');
     picks = { partner: null, opps: [] };
+    qPicks = { partner: null, opps: [] };
     $('score-us').textContent = '11';
     $('score-them').textContent = '11';
     await refreshAll();
@@ -1106,7 +1267,7 @@ function renderMemberSearch() {
       ${avatarHtml(p)}
       <div class="roster-info">
         <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
-        <div class="muted small">PPI ${fmt(p.ppbr)} • DUPR ${fmt(p.officialDupr)}</div>
+        <div class="muted small">PPI ${fmt(p.ppbr)} • Rating ${fmt(p.officialDupr)}</div>
       </div>
       ${already ? '<div class="ms-in">In this crew ✓</div>' : `<button class="btn ms-add">Add</button>`}`;
     if (!already) {
@@ -1317,6 +1478,10 @@ function wireEvents() {
   $('graph-day').addEventListener('click', () => { graphMode = 'day'; renderGraph(); });
   $('graph-match').addEventListener('click', () => { graphMode = 'match'; renderGraph(); });
   $('log-search').addEventListener('input', renderLog);
+  $('log-pick-quick').addEventListener('click', pickLogQuick);
+  $('log-change-context').addEventListener('click', backToLogPicker);
+  $('qg-partner-search').addEventListener('input', () => { clearTimeout(qPartnerTimer); qPartnerTimer = setTimeout(() => runQuickSearch('partner'), 120); });
+  $('qg-opp-search').addEventListener('input', () => { clearTimeout(qOppTimer); qOppTimer = setTimeout(() => runQuickSearch('opp'), 120); });
 
   document.querySelectorAll('.step-btn').forEach(b => b.addEventListener('click', () => {
     const el = $(b.dataset.target);
@@ -1343,7 +1508,7 @@ function wireEvents() {
     const url = `${location.origin}/join`;
     const text =
       `Join me on PPI — the Pickup Pickleball Index! Tap the link, create your player card, and you're in. ` +
-      `No crew needed to sign up — crews can come later. PPI is unofficial: games here never affect your official DUPR — your DUPR is only your starting number.`;
+      `No crew needed to sign up — crews can come later. PPI is unofficial: games here never affect any official rating — your rating is only your starting number.`;
     shareText(text, url);
   });
 
@@ -1377,14 +1542,18 @@ function wireEvents() {
 
   $('btn-explainer').addEventListener('click', () => switchView('explainer'));
   $('btn-explainer-back').addEventListener('click', () => switchView('home'));
+  $('btn-why').addEventListener('click', () => switchView('why'));
+  $('btn-why-back').addEventListener('click', () => switchView('home'));
+  $('btn-why-from-explainer').addEventListener('click', () => switchView('why'));
+  $('btn-explainer-from-why').addEventListener('click', () => switchView('explainer'));
 
   $('btn-share-trend').addEventListener('click', () => {
     const arrow = (v) => v > 0.0005 ? `▲ +${fmt(v)}` : v < -0.0005 ? `▼ ${fmt(v)}` : '→ 0.00';
     const text =
       `🏓 My PPI trend — ${me.name}\n` +
-      `PPI ${fmt(me.ppbr)} (official DUPR ${fmt(me.officialDupr)})\n` +
+      `PPI ${fmt(me.ppbr)} (self-reported rating ${fmt(me.officialDupr)})\n` +
       `Last 7 days: ${arrow(me.trend7)} • Last 14 days: ${arrow(me.trend14)}\n` +
-      `PPI is the unofficial Pickup Pickleball Index — a DUPR-style rating purpose-built for pickup play.`;
+      `PPI is the unofficial Pickup Pickleball Index — a pickup-first rating built on widely recognized rating principles.`;
     shareText(text);
   });
 
@@ -1393,7 +1562,7 @@ function wireEvents() {
     try {
       const data = await api(`/api/players/${me.id}/rebaseline`, { method: 'POST', body: { officialDupr: $('rb-dupr').value } });
       me = data.player;
-      msg.textContent = `Rebaselined — your PPI is now ${fmt(me.ppbr)}, synced to your official DUPR. Logged for your crew.`;
+      msg.textContent = `Rebaselined — your PPI is now ${fmt(me.ppbr)}, synced to your current rating. Logged for your crew.`;
       await refreshAll();
     } catch (e) { msg.textContent = e.message; }
   });
@@ -1404,14 +1573,26 @@ function wireEvents() {
     location.href = '/';
   });
 
-  $('btn-remove-me').addEventListener('click', async () => {
-    if (!confirm('Remove you from PPI permanently? Your card, photo, phone number, and rating history will be deleted. Games you played stay on record for the other players — their ratings don\'t change — with your name shown as "Former player." This can\'t be undone.')) return;
+  // Removing your card asks first (confirmation modal) — the DELETE only
+  // fires after "Yes, delete my card". Games stay saved and can be restored
+  // onto a new card made with the same phone number (the merge restore).
+  $('btn-remove-me').addEventListener('click', () => {
+    $('remove-modal').classList.remove('hidden');
+  });
+  $('remove-cancel').addEventListener('click', () => $('remove-modal').classList.add('hidden'));
+  $('remove-yes').addEventListener('click', async () => {
+    $('remove-modal').classList.add('hidden');
     try {
       await api(`/api/players/${me.id}`, { method: 'DELETE' });
       store.meId = null;
-      alert('Your card and data have been removed from PPI.');
+      alert('Your card has been removed from PPI. Your games stay saved — rejoin with the same phone number anytime and your game history can be restored.');
       location.href = '/';
     } catch (e) { toast(e.message); }
+  });
+  $('veto-yes').addEventListener('click', doVeto);
+  $('veto-no').addEventListener('click', () => {
+    pendingVetoId = null;
+    $('veto-modal').classList.add('hidden');
   });
 
   $('btn-copy-code').addEventListener('click', async () => {
@@ -1424,7 +1605,7 @@ function wireEvents() {
     const url = joinUrl(crew.joinCode);
     const text =
       `Join my PPI crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
-      `PPI is the unofficial Pickup Pickleball Index: games here never affect your official DUPR — your DUPR is only your starting number.`;
+      `PPI is the unofficial Pickup Pickleball Index: games here never affect any official rating — your rating is only your starting number.`;
     shareText(text, url);
   });
 

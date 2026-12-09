@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>PPI — Pickup Pickleball Index</title>
-<meta name="description" content="PPI (Pickup Pickleball Index): the unofficial rating for pickup pickleball. PPI's base formula closely mirrors DUPR's published method, with a few purpose-built adjustments for pickup play.">
+<meta name="description" content="PPI (Pickup Pickleball Index): the unofficial rating for pickup pickleball. PPI's base formula closely mirrors widely recognized pickleball rating formulas, with a few purpose-built adjustments for pickup play.">
 <link rel="stylesheet" href="/styles.css">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#0f1a14">
@@ -42,24 +42,25 @@
 
     <div class="card" id="card-create">
       <h2>Haven't created a player card yet?</h2>
-      <p class="muted">Create one here — it takes about 30 seconds. Your PPI starts at your official DUPR and then moves with your pickup games.</p>
+      <p class="muted">Create one here — it takes about 30 seconds. Your PPI starts at your self-reported rating and then moves with your pickup games.</p>
       <div class="disclaimer">
-        <strong>PPI is unofficial.</strong> Games logged in PPI will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only used as your starting baseline.
+        <strong>PPI is unofficial.</strong> Games logged in PPI will <strong>NOT</strong> affect any official rating in any way. The rating you enter is only used as your starting baseline.
       </div>
       <label>Your name
         <input id="ob-name" type="text" autocomplete="name" placeholder="First and last name">
       </label>
-      <label>Your official DUPR <span class="hint">(your starting PPI)</span>
+      <label>Your current rating <span class="hint">(self-reported — your starting PPI)</span>
         <input id="ob-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.85">
       </label>
+      <p class="muted small">We suggest basing it on a current rating from any widely recognized pickleball rating system, if you have one — otherwise, your best honest estimate. It's only a starting point; your games take it from there.</p>
       <label>Phone <span class="hint">(required — it's how you get your card back on any phone or browser)</span>
         <input id="ob-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234">
       </label>
       <div class="disclaimer small">
-        Linking or entering your DUPR here never sends anything to DUPR. PPI games are pickup-only and unofficial — your official DUPR can only change through official DUPR events.
+        Entering your rating here never sends it anywhere. PPI games are pickup-only and unofficial — official ratings only change through official events.
       </div>
       <div class="disclaimer small">
-        <strong>Your privacy:</strong> We only ask for your name, DUPR rating, phone number, and an optional photo. Your phone number is used for one thing only — getting your card back when you open PPI on a new phone or browser. It's never shown to other players, never sold or shared, and never used for marketing. Your name, photo, and ratings are visible to your crew. PPI is run by Larry for the Ocotillo Crew and hosted on Render, a U.S. hosting company, where the data is stored. You can remove your card and data yourself anytime with the "Remove me from PPI" button on your card.
+        <strong>Your privacy:</strong> We only ask for your name, self-reported rating, phone number, and an optional photo. Your phone number is used for one thing only — getting your card back when you open PPI on a new phone or browser. It's never shown to other players, never sold or shared, and never used for marketing. Your name, photo, and ratings are visible to your crew. PPI is run by Larry for the Ocotillo Crew and hosted on Render, a U.S. hosting company, where the data is stored. You can remove your card and data yourself anytime with the "Remove me from PPI" button on your card.
       </div>
       <button id="ob-create" class="btn primary big">Create my card</button>
       <p id="ob-error" class="error hidden"></p>
@@ -92,7 +93,7 @@
           <div id="my-ppbr" class="rating-big"></div>
         </div>
         <div class="rating-box">
-          <div class="rating-label">Official DUPR</div>
+          <div class="rating-label">Starting rating</div>
           <div id="my-dupr" class="rating-big dim"></div>
         </div>
       </div>
@@ -107,8 +108,9 @@
           <tr id="stat-partner-row" class="hidden"><td class="stat-partner" colspan="7" id="stat-partner"></td></tr>
         </tbody>
       </table>
-      <p class="framing">PPI closely mirrors DUPR's published approach, but it's purpose-built for pickup pickleball — random partners, mixed levels, whoever shows up.</p>
-      <button id="btn-explainer" class="btn linklike">How is PPI different from DUPR? →</button>
+      <p class="framing">PPI closely mirrors widely recognized pickleball rating formulas, but it's purpose-built for pickup pickleball — random partners, mixed levels, whoever shows up.</p>
+      <button id="btn-explainer" class="btn linklike">How is PPI calculated? →</button>
+      <div><button id="btn-why" class="btn linklike">Why does PPI exist? →</button></div>
       <div class="row gap">
         <button id="btn-checkin" class="btn">📍 Check in at Life Time – Ocotillo</button>
         <button id="btn-share-trend" class="btn">📤 Share my trend</button>
@@ -138,11 +140,11 @@
 
     <div class="card">
       <h2>Baseline &amp; rebaseline</h2>
-      <p class="muted">Played a tournament and your official DUPR moved? Re-sync your PPI to your current official DUPR any time. It's logged and your crew can see it.</p>
+      <p class="muted">Played a tournament and your rating moved? Re-sync your PPI to your current rating any time. It's logged and your crew can see it.</p>
       <div class="disclaimer small">
-        <strong>PPI is unofficial.</strong> Rebaselining only changes your PPI starting point — it never changes or affects your official DUPR.
+        <strong>PPI is unofficial.</strong> Rebaselining only changes your PPI starting point — it never changes or affects any official rating.
       </div>
-      <label>My current official DUPR
+      <label>My current rating
         <input id="rb-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 4.02">
       </label>
       <button id="btn-rebaseline" class="btn">Rebaseline my PPI</button>
@@ -156,25 +158,47 @@
     </div>
   </section>
 
-  <!-- ======================= PPI vs DUPR EXPLAINER ======================= -->
+  <!-- ======================= HOW PPI IS CALCULATED EXPLAINER ======================= -->
   <section id="view-explainer" class="view hidden">
     <button id="btn-explainer-back" class="btn">← Back to my card</button>
     <div class="card" style="margin-top:10px">
-      <h2>How is PPI different from DUPR?</h2>
-      <p>PPI's base formula closely mirrors DUPR's published method — performance vs. expectation, weighted by margin, recency, and experience, on the same rating scale. On top of that base, PPI makes a few purpose-built adjustments for pickup pickleball, where partners are random and levels are mixed:</p>
+      <h2>How is PPI calculated?</h2>
+      <p>PPI's base formula closely mirrors widely recognized pickleball rating formulas — performance vs. expectation, weighted by margin, recency, and experience, on the same rating scale. On top of that base, PPI makes a few purpose-built adjustments for pickup pickleball, where partners are random and levels are mixed:</p>
       <h3>1. Winning counts for more.</h3>
-      <p>In DUPR's published method, your move is driven by performance vs. expectation — so winning a close game you were "supposed" to win big can actually lower your rating. PPI keeps that performance math, but blends in the result itself: about 60% of every move is the win or loss, weighted by how strong the other team was. One hard rule comes with it: <strong>a win never lowers your PPI, and a loss never raises it.</strong></p>
+      <p>In most established rating systems, your move is driven by performance vs. expectation — so winning a close game you were "supposed" to win big can actually lower your rating. PPI keeps that performance math, but blends in the result itself: about 60% of every move is the win or loss, weighted by how strong the other team was. One hard rule comes with it: <strong>a win never lowers your PPI, and a loss never raises it.</strong></p>
       <p class="muted"><em>Why: pickup games are short and partners are luck of the draw. A weaker team getting hot for ten minutes shouldn't punish you for still winning.</em></p>
       <h3>2. Mismatched games still count.</h3>
-      <p>DUPR's published rules freeze lopsided matchups: teams 0.5 or more apart, the favorite wins, and nobody moves. PPI counts every game — the further apart the teams, the smaller the movement (full weight within 0.25, about half at 0.5, a quarter beyond that), and an upset always counts in full.</p>
+      <p>Most established ratings freeze lopsided matchups: teams 0.5 or more apart, the favorite wins, and nobody moves. PPI counts every game — the further apart the teams, the smaller the movement (full weight within 0.25, about half at 0.5, a quarter beyond that), and an upset always counts in full.</p>
       <p class="muted"><em>Why: a 0.5 gap is a rarity in leveled tournament play. In pickup it's half your morning — freezing those games would throw away most of the pickleball you actually play.</em></p>
       <h3>3. Every game is priced against who's across the net.</h3>
       <p>Because pickup pairs you with whoever shows up, beating a stronger team pays more and losing to one costs less, every single game.</p>
       <p class="muted"><em>Why: your rating shouldn't live or die by the luck of the draw.</em></p>
-      <h3>One thing that works just like DUPR — on purpose.</h3>
-      <p>Like DUPR, PPI moves new players faster: your first handful of games count extra, and the movement settles down as you pile up games (back to normal around 15–30 games, slower after that). No single game can move you more than a small capped step.</p>
-      <p class="muted"><em>Why: in DUPR the ramp settles a new rating. Here it matters even more — your PPI starts from a DUPR number you report yourself, and that number might be rounded, stale, or a little optimistic. The early games are the correction window: they pull your PPI to where your play actually is, fast, before the rating firms up.</em></p>
-      <p>Your PPI still starts from your self-reported official DUPR and lives on the same scale — a 4.0 here means roughly a 4.0. And PPI is unofficial: games logged here never affect your official DUPR in any way.</p>
+      <h3>One thing that works like the established ratings — on purpose.</h3>
+      <p>Like the established systems, PPI moves new players faster: your first handful of games count extra, and the movement settles down as you pile up games (back to normal around 15–30 games, slower after that). No single game can move you more than a small capped step.</p>
+      <p class="muted"><em>Why: in established ratings, the ramp settles a new rating. Here it matters even more — your PPI starts from a rating you report yourself, and that number might be rounded, stale, or a little optimistic. The early games are the correction window: they pull your PPI to where your play actually is, fast, before the rating firms up.</em></p>
+      <p>Your PPI still starts from your self-reported rating and lives on the same familiar scale — a 4.0 here means roughly a 4.0 anywhere. And PPI is unofficial: games logged here never affect any official rating in any way.</p>
+      <button id="btn-why-from-explainer" class="btn linklike">Why does PPI exist? →</button>
+    </div>
+  </section>
+
+  <!-- ======================= WHY PPI EXISTS ======================= -->
+  <section id="view-why" class="view hidden">
+    <button id="btn-why-back" class="btn">← Back to my card</button>
+    <div class="card" style="margin-top:10px">
+      <h2>Why PPI exists</h2>
+      <p><strong>Because most pickleball isn't played in tournaments.</strong></p>
+      <p>Most rating systems were built for competitive leagues and tournaments — scheduled matches, brackets, and leveled competition where everyone plays people at their own level. They're great at what they do. But that's not where most of us play most of our games.</p>
+      <p>Most of our pickleball is pickup: whoever shows up at the courts that morning. Random partners. Mixed levels. Your regular crew, a couple of new faces, and bragging rights until tomorrow.</p>
+      <p><strong>PPI exists for those games — and for the players who play them.</strong></p>
+      <h3>Track the progress that actually happens</h3>
+      <p>Your PPI moves with every pickup game you log, so you can watch yourself genuinely get better — week to week, season to season — in the games you actually play, not just a handful of tournament matches a year.</p>
+      <h3>See how you stack up against your crew</h3>
+      <p>PPI lets you compare your game with the people across the net from you every day: your friends, your rivals, your 5 AM regulars. Who's climbing? Who's the Big Dill this week? Who owes who a rematch?</p>
+      <h3>Built to be fun</h3>
+      <p>Daily awards, trends, streaks, and a little friendly ammunition for the group chat. PPI is serious enough to mean something — and light enough that checking it is part of the fun of the morning.</p>
+      <p>Already carry a rating from a competitive system? Perfect — bring it. It's your starting number. From there, your pickup games write the story.</p>
+      <p><strong>PPI is the rating for pickup pickleball — for the rest of us.</strong></p>
+      <button id="btn-explainer-from-why" class="btn linklike">How is PPI calculated? →</button>
     </div>
   </section>
 
@@ -195,7 +219,7 @@
           <div id="pv-ppbr" class="rating-big"></div>
         </div>
         <div class="rating-box">
-          <div class="rating-label">Official DUPR</div>
+          <div class="rating-label">Starting rating</div>
           <div id="pv-dupr" class="rating-big dim"></div>
         </div>
       </div>
@@ -221,40 +245,79 @@
 
   <!-- ======================= LOG ======================= -->
   <section id="view-log" class="view hidden">
-    <div class="card">
+    <div class="card" id="log-picker-card">
       <h1>Log a doubles game</h1>
-      <p class="muted">Three taps, one score, done. One submission counts immediately — no confirmation needed. Any of the four players can void the game within 24 hours of the score being entered.</p>
-      <label>Find a player
-        <input id="log-search" type="search" placeholder="Search by name…">
-      </label>
-
-      <div class="pick-section partner-section">
-        <h3>🟢 Your partner — pick 1</h3>
-        <div id="partner-slot" class="slot muted">No partner picked yet</div>
-        <div id="partner-tiles" class="tiles"></div>
-      </div>
-
-      <div class="pick-section opp-section">
-        <h3>🔴 Opponents — pick 2</h3>
-        <div id="opp-slot" class="slot muted">No opponents picked yet</div>
-        <div id="opp-tiles" class="tiles"></div>
-      </div>
-
-      <details class="quickadd">
-        <summary>➕ Someone new? Quick-add them right here</summary>
-        <div class="disclaimer small">
-          <strong>PPI is unofficial.</strong> Their games here will <strong>NOT</strong> affect their official DUPR in any way — their DUPR is only a starting baseline.
-        </div>
-        <label>Their name <input id="qa-name" type="text" placeholder="First and last name"></label>
-        <label>Their official DUPR <input id="qa-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.50"></label>
-        <label>Their phone <input id="qa-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234"></label>
-        <p class="muted small">Their phone is how they'll get into their card from Welcome back — it's never shown to anyone.</p>
-        <button id="qa-add" class="btn">Add &amp; put them in this game</button>
-        <p id="qa-msg" class="muted small"></p>
-      </details>
+      <p class="muted">Where does this game belong? Pick a crew or sesh to log it there — or log a one-off quick game with anyone who has a PPI card, no crew needed.</p>
+      <div id="log-picker-list"></div>
+      <div class="divider"></div>
+      <button id="log-pick-quick" class="btn primary big" type="button">⚡ Log a quick game</button>
+      <p class="muted small">A quick game counts toward all four players' PPIs and stats, just like a crew game — it just isn't part of any crew, so it never shows in crew awards or activity.</p>
     </div>
 
-    <div class="card">
+    <div class="card hidden" id="log-pick-card">
+      <div class="row gap" style="align-items:center; justify-content:space-between">
+        <div id="log-context-name" style="font-weight:700"></div>
+        <button id="log-change-context" class="btn" type="button">Change</button>
+      </div>
+      <h1>Log a doubles game</h1>
+      <p class="muted">Three taps, one score, done. One submission counts immediately — no confirmation needed. Any of the four players can void the game within 24 hours of the score being entered.</p>
+
+      <div id="log-crew-flow">
+        <label>Find a player
+          <input id="log-search" type="search" placeholder="Search by name…">
+        </label>
+
+        <div class="pick-section partner-section">
+          <h3>🟢 Your partner — pick 1</h3>
+          <div id="partner-slot" class="slot muted">No partner picked yet</div>
+          <div id="partner-tiles" class="tiles"></div>
+        </div>
+
+        <div class="pick-section opp-section">
+          <h3>🔴 Opponents — pick 2</h3>
+          <div id="opp-slot" class="slot muted">No opponents picked yet</div>
+          <div id="opp-tiles" class="tiles"></div>
+        </div>
+
+        <details class="quickadd">
+          <summary>➕ Someone new? Quick-add them right here</summary>
+          <div class="disclaimer small">
+            <strong>PPI is unofficial.</strong> Their games here will <strong>NOT</strong> affect any official rating in any way — their rating is only a starting baseline.
+          </div>
+          <label>Their name <input id="qa-name" type="text" placeholder="First and last name"></label>
+          <label>Their current rating <input id="qa-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.50"></label>
+          <label>Their phone <input id="qa-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234"></label>
+          <p class="muted small">Their phone is how they'll get into their card from Welcome back — it's never shown to anyone.</p>
+          <button id="qa-add" class="btn">Add &amp; put them in this game</button>
+          <p id="qa-msg" class="muted small"></p>
+        </details>
+      </div>
+
+      <div id="log-quick-flow" class="hidden">
+        <div class="pick-section partner-section">
+          <h3>🟢 Step 1 — Find your partner</h3>
+          <div id="qg-partner-slot" class="slot muted">No partner picked yet</div>
+          <label>Search everyone in PPI
+            <input id="qg-partner-search" type="search" placeholder="Type their name…" autocomplete="off">
+          </label>
+          <div id="qg-partner-results" class="tiles"></div>
+          <p id="qg-partner-msg" class="muted small"></p>
+        </div>
+
+        <div class="pick-section opp-section">
+          <h3>🔴 Step 2 — Find your two opponents</h3>
+          <div id="qg-opp-slot" class="slot muted">No opponents picked yet</div>
+          <label>Search everyone in PPI
+            <input id="qg-opp-search" type="search" placeholder="Type their name…" autocomplete="off">
+          </label>
+          <div id="qg-opp-results" class="tiles"></div>
+          <p id="qg-opp-msg" class="muted small"></p>
+        </div>
+        <p class="muted small">Everyone in a quick game needs a PPI card first. No card yet? They can sign up in about 30 seconds at ppbr.onrender.com/join — then search for them here.</p>
+      </div>
+    </div>
+
+    <div class="card hidden" id="log-score-card">
       <h2>Score</h2>
       <div class="score-row">
         <div class="score-box">
@@ -373,17 +436,17 @@
       </div>
       <p id="invite-msg" class="muted small"></p>
       <div class="disclaimer small">
-        New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only your starting baseline.
+        New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect any official rating in any way. Your rating is only your starting baseline.
       </div>
     </div>
 
     <div class="card">
       <h2>Add a regular</h2>
       <div class="disclaimer small">
-        <strong>PPI is unofficial.</strong> Games logged in PPI will <strong>NOT</strong> affect their official DUPR in any way — their DUPR is only a starting baseline.
+        <strong>PPI is unofficial.</strong> Games logged in PPI will <strong>NOT</strong> affect any official rating in any way — their rating is only a starting baseline.
       </div>
       <label>Name <input id="ar-name" type="text" placeholder="First and last name"></label>
-      <label>Official DUPR <input id="ar-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.50"></label>
+      <label>Current rating <input id="ar-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.50"></label>
       <label>Phone <input id="ar-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234"></label>
       <p class="muted small">Their phone is how they'll get into their card from Welcome back — it's never shown to anyone.</p>
       <button id="ar-add" class="btn">Add to crew</button>
@@ -418,7 +481,7 @@
         </div>
         <p id="dir-invite-msg" class="muted small"></p>
         <div class="disclaimer small">
-          New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect your official DUPR in any way. Your DUPR is only your starting baseline.
+          New players: PPI is unofficial — games logged here will <strong>NOT</strong> affect any official rating in any way. Your rating is only your starting baseline.
         </div>
       </div>
     </div>
@@ -471,6 +534,24 @@
     <button id="dup-load" class="btn primary">Load my card</button>
     <button id="dup-back" class="btn">Go back</button>
     <p class="muted small">If that's not you, go back and use a different phone number — each card is tied to one number, so nobody ends up with two cards.</p>
+  </div>
+</div>
+
+<div id="veto-modal" class="modal hidden">
+  <div class="modal-card">
+    <h2>Void this game?</h2>
+    <p class="muted">Are you sure you want to veto this game? It will stop counting for all four players and everyone's rating changes from it will be reversed. No reason needed.</p>
+    <button id="veto-yes" class="btn primary">Yes</button>
+    <button id="veto-no" class="btn">No</button>
+  </div>
+</div>
+
+<div id="remove-modal" class="modal hidden">
+  <div class="modal-card">
+    <h2>Delete your player card?</h2>
+    <p class="muted">Are you sure you want to delete your player card? Your card, photo and PPI will be removed, but your games stay saved — if you join again with this same phone number, your game history can be restored.</p>
+    <button id="remove-yes" class="btn primary">Yes, delete my card</button>
+    <button id="remove-cancel" class="btn">Cancel</button>
   </div>
 </div>
 
