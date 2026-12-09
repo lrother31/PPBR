@@ -654,6 +654,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       homeHtml.includes('id="pv-add"') && homeHtml.includes('id="dir-invite-toggle"') &&
       homeHtml.includes('id="dir-invite-body"') &&
       homeHtml.indexOf('id="dir-invite-toggle"') < homeHtml.indexOf('id="dir-query"'));
+    check('Crew activity is a collapsed drop-down (toggle + hidden body)',
+      homeHtml.includes('id="activity-toggle"') && homeHtml.includes('id="activity-body"') &&
+      appJsRes.text.includes("$('activity-toggle')"));
 
     // 18. Quick picker + crew-less Quick Games (Dec 9, 2026): the picker is
     // a step INSIDE the existing Log view (no new tab/button); choosing
