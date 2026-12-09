@@ -288,6 +288,17 @@ app.post('/api/admin/recompute', (req, res) => {
   if (!caller.phone || digits(caller.phone) !== digits(phone)) {
     return bad(res, 403, 'Phone number does not match that player card.');
   }
+  const result = recomputeAllRatings();
+  res.json({ ok: true, gamesRecomputed: result.gamesRecomputed, playersChanged: result.playersChanged, changed: result.changed });
+});
+
+/* The recompute walk itself, shared by the endpoint above and the
+   merge-players endpoint below. Rebuilds every player's ppbr and
+   games_played from the rating_history event stream under the current
+   engine, rewriting history rows and game_moves as it goes. A player
+   with no history rows of their own (e.g. mid-merge) is advanced
+   silently off their baseline_ppbr, exactly like a removed player. */
+function recomputeAllRatings() {
   const players = db.prepare('SELECT * FROM players').all();
   const byId = new Map(players.map(p => [p.id, p]));
   const games = new Map(db.prepare('SELECT * FROM games').all().map(g => [g.id, g]));
@@ -374,7 +385,92 @@ app.post('/api/admin/recompute', (req, res) => {
       if (Math.abs(finalPpbr - p.ppbr) > 0.0005) changed.push({ id: p.id, name: p.name, from: p.ppbr, to: finalPpbr });
     }
   });
-  res.json({ ok: true, gamesRecomputed: gameDeltas.size, playersChanged: changed.length, changed });
+  return { gamesRecomputed: gameDeltas.size, playersChanged: changed.length, changed };
+}
+
+/* ---------------- merge a removed card into a new card ----------------
+   When a player removes their card and later signs up fresh, their games
+   still exist — they point at the removed card, which is why the games
+   stay intact for everyone else. This merge re-points those games at the
+   new card, restores the ORIGINAL baseline (removal keeps baseline_ppbr
+   and official_dupr on the old row), rebuilds every rating with the
+   shared recompute walk, then rewrites the player's own history rows as
+   one continuous chain. Authorized by the new card's phone number, the
+   same credential as card reclaim and recompute. */
+function rebuildPlayerHistory(playerId, baseline) {
+  const games = db.prepare('SELECT * FROM games WHERE a1 = ? OR a2 = ? OR b1 = ? OR b2 = ? ORDER BY created_at ASC, id ASC')
+    .all(playerId, playerId, playerId, playerId);
+  // One row per game, in the order the games were played. Veto events are
+  // NOT re-inserted as rows: the recompute walk keys its silent state
+  // moves for row-less players off the ABSENCE of their veto rows, so a
+  // re-inserted veto row would be applied a second time by a future
+  // recompute. A still-voided game instead folds its reversal straight
+  // into the running value (and says so in its note), which keeps this
+  // chain honest without touching the walk.
+  const nameOf = (id) => (getPlayer(id) || {}).name || 'Former player';
+  const ins = db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  let running = baseline;
+  let gameRows = 0;
+  for (const g of games) {
+    const mv = db.prepare('SELECT delta FROM game_moves WHERE game_id = ? AND player_id = ?').get(g.id, playerId);
+    if (!mv) continue;
+    const onA = [g.a1, g.a2].includes(playerId);
+    const opp = onA ? [g.b1, g.b2] : [g.a1, g.a2];
+    const sm = onA ? g.score_a : g.score_b;
+    const so = onA ? g.score_b : g.score_a;
+    let note = `Game vs ${nameOf(opp[0])} & ${nameOf(opp[1])} (${sm}–${so})`;
+    const before = running;
+    const after = round3(before + mv.delta);
+    running = after;
+    if (g.status === 'voided') {
+      note += ' (later voided — rating change reversed)';
+      running = before;
+    }
+    ins.run(playerId, g.id, 'game', before, after, note, g.created_at);
+    gameRows++;
+  }
+  return gameRows;
+}
+
+app.post('/api/admin/merge-players', (req, res) => {
+  const { playerId, phone, fromPlayerId } = req.body || {};
+  const target = getPlayer(Number(playerId));
+  if (!target || target.removed_at) return bad(res, 404, 'Player not found.');
+  const digits = (s) => String(s || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (!target.phone || digits(target.phone) !== digits(phone)) {
+    return bad(res, 403, 'Phone number does not match that player card.');
+  }
+  const source = getPlayer(Number(fromPlayerId));
+  if (!source) return bad(res, 404, 'Source player not found.');
+  if (source.id === target.id) return bad(res, 400, 'Cannot merge a card into itself.');
+  if (!source.removed_at) return bad(res, 400, 'The source card is not a removed card — nothing to restore from.');
+  const gameCount = db.prepare('SELECT COUNT(*) AS n FROM games WHERE a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?')
+    .get(source.id, source.id, source.id, source.id).n;
+  if (!gameCount) return bad(res, 400, 'That removed card has no games to restore.');
+  const oldBaseline = source.baseline_ppbr;
+  const crewIds = db.prepare('SELECT DISTINCT crew_id AS id FROM games WHERE a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?')
+    .all(source.id, source.id, source.id, source.id).map(r => r.id);
+  tx(() => {
+    db.prepare('UPDATE players SET baseline_ppbr = ?, official_dupr = ? WHERE id = ?')
+      .run(oldBaseline, source.official_dupr, target.id);
+    for (const col of ['a1', 'a2', 'b1', 'b2', 'submitted_by', 'voided_by']) {
+      db.prepare(`UPDATE games SET ${col} = ? WHERE ${col} = ?`).run(target.id, source.id);
+    }
+    db.prepare('UPDATE game_moves SET player_id = ? WHERE player_id = ?').run(target.id, source.id);
+    db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(target.id);
+    const ts = nowIso();
+    for (const cid of crewIds) {
+      db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(cid, target.id, ts);
+    }
+  });
+  recomputeAllRatings();
+  const rebuilt = rebuildPlayerHistory(target.id, oldBaseline);
+  const ts = nowIso();
+  for (const cid of crewIds) {
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(cid, target.id, 'join', `${target.name}'s earlier games were restored onto this card`, ts);
+  }
+  res.json({ merged: true, gamesMoved: gameCount, gamesRebuilt: rebuilt, player: publicPlayer(getPlayer(target.id)) });
 });
 
 /* ---------------- crew join / roster ---------------- */
