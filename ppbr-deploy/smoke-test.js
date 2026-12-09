@@ -419,6 +419,17 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const mergeAgain = await req('POST', '/api/admin/merge-players', { playerId: freshP.id, phone: '480-555-0103', fromPlayerId: adds[2].id });
     check('merge: a second merge finds nothing left to restore', mergeAgain.status === 400);
 
+    // 11e. Admin set-phone: fix the phone (reclaim key) on a card, gated by
+    // the caller's own phone; the number must not already be on another card.
+    const spBad = await req('POST', '/api/admin/set-phone', { playerId: larry.id, phone: '000-000-0000', targetPlayerId: solo.json.player.id, newPhone: '480-555-0177' });
+    check('set-phone: wrong caller phone is rejected', spBad.status === 403);
+    const spClash = await req('POST', '/api/admin/set-phone', { playerId: larry.id, phone: '480-824-8218', targetPlayerId: solo.json.player.id, newPhone: '480-555-0103' });
+    check('set-phone: a number already on another card is refused', spClash.status === 409);
+    const spOk = await req('POST', '/api/admin/set-phone', { playerId: larry.id, phone: '480-824-8218', targetPlayerId: solo.json.player.id, newPhone: '480-555-0177' });
+    check('set-phone: admin can set a card\u2019s phone', spOk.status === 200 && spOk.json.ok === true, JSON.stringify(spOk.json).slice(0, 160));
+    const spReclaim = await req('POST', '/api/players/reclaim', { phone: '(480) 555-0177' });
+    check('set-phone: the card reclaims by its new number', spReclaim.status === 200 && spReclaim.json.player.id === solo.json.player.id);
+
     // 12. Pickup formula (Dec 8, 2026): win-first blend on a DUPR-mirror base.
     // A win never lowers a rating, a loss never raises one; mismatched games
     // taper instead of freezing (no more DUPR 0.5 rule); upsets count in full.
