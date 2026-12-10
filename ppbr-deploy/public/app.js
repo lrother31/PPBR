@@ -30,6 +30,7 @@ let pendingJoinCode = null;
 let generalSignup = false;
 let playerBackView = 'crew';
 let dupPlayer = null;     // existing card offered by the duplicate-phone popup
+let pendingDuplicateGame = null; // exact score payload awaiting duplicate confirmation
 
 /* ---- Add to Home Screen (install) ---- */
 let deferredInstall = null;
@@ -1276,21 +1277,23 @@ async function submitGame() {
     err.textContent = 'Enter the score first.';
     err.classList.remove('hidden'); return;
   }
+  await postGame({
+    ...(isQuick ? {} : { crewId: currentCrew().id }),
+    submittedBy: me.id,
+    partnerId: sel.partner, opp1Id: sel.opps[0], opp2Id: sel.opps[1],
+    scoreMine: sm, scoreOpp: so,
+  });
+}
+
+async function postGame(payload) {
+  const err = $('log-error');
   try {
-    const data = await api('/api/games', {
-      method: 'POST',
-      body: {
-        ...(isQuick ? {} : { crewId: currentCrew().id }),
-        submittedBy: me.id,
-        partnerId: sel.partner, opp1Id: sel.opps[0], opp2Id: sel.opps[1],
-        scoreMine: sm, scoreOpp: so,
-      },
-    });
+    const data = await api('/api/games', { method: 'POST', body: payload });
     const moves = data.players.map(p => `${p.firstName} → ${fmt(p.ppbr)}`).join(' • ');
     const done = $('log-done');
-    done.textContent = isQuick
-      ? `Quick game counted! ${sm}–${so}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`
-      : `Game counted! ${sm}–${so}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`;
+    done.textContent = !payload.crewId
+      ? `Quick game counted! ${payload.scoreMine}–${payload.scoreOpp}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`
+      : `Game counted! ${payload.scoreMine}–${payload.scoreOpp}. New PPIs: ${moves}. Anyone in the game can veto it within 24 hours.`;
     done.classList.remove('hidden');
     picks = { partner: null, opps: [] };
     qPicks = { partner: null, opps: [] };
@@ -1298,6 +1301,15 @@ async function submitGame() {
     $('score-them').textContent = '11';
     await refreshAll();
   } catch (e) {
+    if (e.data && e.data.code === 'POSSIBLE_DUPLICATE_GAME') {
+      pendingDuplicateGame = payload;
+      const g = e.data.existingGame;
+      $('duplicate-game-detail').textContent = g
+        ? `${g.teamA.join(' & ')} vs ${g.teamB.join(' & ')} — ${g.scoreA}–${g.scoreB}. Logged ${new Date(g.createdAt).toLocaleString()}${g.submittedByName ? ` by ${g.submittedByName}` : ''}.`
+        : '';
+      $('duplicate-game-modal').classList.remove('hidden');
+      return;
+    }
     err.textContent = e.message;
     err.classList.remove('hidden');
   }
@@ -1586,6 +1598,17 @@ function wireEvents() {
     $('log-done').classList.add('hidden');
   }));
   $('btn-submit-game').addEventListener('click', submitGame);
+  $('duplicate-game-cancel').addEventListener('click', () => {
+    pendingDuplicateGame = null;
+    $('duplicate-game-modal').classList.add('hidden');
+  });
+  $('duplicate-game-yes').addEventListener('click', async () => {
+    if (!pendingDuplicateGame) return;
+    const payload = { ...pendingDuplicateGame, confirmDuplicate: true };
+    pendingDuplicateGame = null;
+    $('duplicate-game-modal').classList.add('hidden');
+    await postGame(payload);
+  });
   $('dir-query').addEventListener('input', () => { clearTimeout(dirTimer); dirTimer = setTimeout(renderDirectory, 120); });
   $('ms-query').addEventListener('input', () => { clearTimeout(msTimer); msTimer = setTimeout(runMemberSearch, 120); });
   $('dir-invite-toggle').addEventListener('click', () => {
