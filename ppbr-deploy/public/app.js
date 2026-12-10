@@ -202,12 +202,59 @@ async function refreshAll() {
   const h = await api(`/api/players/${me.id}/history`);
   myHistory = h.history;
   renderHome(); renderLog(); renderCrew();
+  loadAnnouncement();
+}
+
+/* ============ ANNOUNCEMENT BANNER + FEEDBACK (Larry, Dec 9, 2026) ============
+ * The banner sits at the top of Home. The server rotates the message
+ * every 3 days; dismissing rests THAT message for 4 days, and the next
+ * rotation (new id) shows right away. */
+let currentAnnouncement = null;
+
+async function loadAnnouncement() {
+  try {
+    const r = await api('/api/announcement');
+    currentAnnouncement = r.announcement;
+  } catch { currentAnnouncement = null; }
+  renderAnnouncement();
+}
+
+function renderAnnouncement() {
+  const card = $('announce-card');
+  if (!card) return;
+  if (!currentAnnouncement) { card.classList.add('hidden'); return; }
+  let dismissed = null;
+  try { dismissed = JSON.parse(localStorage.getItem('ppbr_announce_dismissed') || 'null'); } catch {}
+  if (dismissed && String(dismissed.id) === String(currentAnnouncement.id) &&
+      Date.now() - dismissed.ts < 4 * 86400000) {
+    card.classList.add('hidden');
+    return;
+  }
+  $('announce-text').textContent = currentAnnouncement.text;
+  card.classList.remove('hidden');
+}
+
+async function sendFeedback() {
+  const message = $('fb-message').value.trim();
+  if (!message) { $('fb-msg').textContent = 'Write a little something first.'; return; }
+  try {
+    await api('/api/feedback', {
+      method: 'POST',
+      body: { playerId: me.id, name: $('fb-name').value.trim(), message },
+    });
+    $('fb-message').value = '';
+    $('fb-msg').textContent = '';
+    $('fb-thanks').classList.remove('hidden');
+    toast('Feedback sent — thanks!');
+  } catch (e) {
+    $('fb-msg').textContent = (e && e.message) || 'Could not send — try again.';
+  }
 }
 
 /* ================= VIEWS ================= */
 
 function switchView(name) {
-  for (const v of ['home', 'log', 'crew', 'players', 'player', 'explainer', 'why']) {
+  for (const v of ['home', 'log', 'crew', 'players', 'player', 'explainer', 'why', 'feedback']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
   if (name === 'players') renderDirectory();
@@ -1603,6 +1650,20 @@ function wireEvents() {
 
   $('btn-back-crew').addEventListener('click', () => switchView(playerBackView));
 
+  $('announce-x').addEventListener('click', () => {
+    if (currentAnnouncement) {
+      localStorage.setItem('ppbr_announce_dismissed',
+        JSON.stringify({ id: currentAnnouncement.id, ts: Date.now() }));
+    }
+    $('announce-card').classList.add('hidden');
+  });
+  $('btn-feedback-open').addEventListener('click', () => {
+    $('fb-thanks').classList.add('hidden');
+    switchView('feedback');
+  });
+  $('btn-feedback-back').addEventListener('click', () => switchView('home'));
+  $('btn-feedback-done').addEventListener('click', () => switchView('home'));
+  $('btn-feedback-send').addEventListener('click', sendFeedback);
   $('btn-explainer').addEventListener('click', () => switchView('explainer'));
   $('my-belt').addEventListener('click', openBelts);
   $('pv-belt').addEventListener('click', openBelts);
