@@ -194,7 +194,7 @@ async function refreshAll() {
   me = data.player; myCrews = data.crews;
   const crew = currentCrew();
   if (crew) {
-    crewDetail = await api(`/api/crews/${crew.id}`);
+    crewDetail = await api(`/api/crews/${crew.id}?playerId=${me.id}`);
   } else {
     crewDetail = null;
   }
@@ -1035,6 +1035,80 @@ function renderAwards() {
   }).join('');
 }
 
+/* Daily-awards visibility (regular crews only). The API always returns the
+   computed awards; these settings only show or hide the five daily cards
+   and Award history. A sesh keeps its breakdown, daily cards, history, and
+   end-sesh controls exactly as before. */
+function applyAwardVisibility(visible) {
+  document.querySelectorAll('[data-award-card]').forEach(card => card.classList.toggle('hidden', !visible));
+  const history = $('award-history-card');
+  if (history) history.classList.toggle('hidden', !visible);
+}
+
+function renderAwardSettings() {
+  const settings = $('crew-awards-settings');
+  if (!settings) return;
+  const crew = currentCrew();
+  if (!crew || !crewDetail || crewDetail.crew.id !== crew.id || crewDetail.crew.kind !== 'crew') {
+    settings.classList.add('hidden');
+    applyAwardVisibility(true);
+    return;
+  }
+  const crewOn = crewDetail.crew.showAwards !== false;
+  const myOn = crewDetail.myShowAwards !== null && crewDetail.myShowAwards !== undefined
+    ? crewDetail.myShowAwards !== false
+    : crew.myShowAwards !== false;
+  settings.classList.remove('hidden');
+  const myBox = $('my-show-awards');
+  myBox.checked = myOn;
+  myBox.disabled = !crewOn;
+  const crewOption = $('crew-awards-option');
+  const isCreator = !!crewDetail.crew.createdBy && crewDetail.crew.createdBy === (me && me.id);
+  crewOption.classList.toggle('hidden', !isCreator);
+  const crewBox = $('crew-show-awards');
+  crewBox.checked = crewOn;
+  crewBox.disabled = false;
+  $('crew-awards-msg').textContent = !crewOn
+    ? 'Daily awards are off for this crew, so they\'re hidden for everyone. Games still count.'
+    : (!myOn ? 'Daily awards are hidden on your screen. Games still count.' : '');
+  applyAwardVisibility(crewOn && myOn);
+}
+
+function syncAwardSetting(crewId, patch) {
+  const entry = myCrews.find(c => c.id === crewId);
+  if (entry) Object.assign(entry, patch);
+  if (crewDetail && crewDetail.crew.id === crewId) {
+    if (patch.showAwards !== undefined) crewDetail.crew.showAwards = patch.showAwards;
+    if (patch.myShowAwards !== undefined) crewDetail.myShowAwards = patch.myShowAwards;
+  }
+}
+
+async function saveAwardSetting(scope, checkbox) {
+  const crew = currentCrew();
+  if (!crew) return;
+  const wanted = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    const data = await api(`/api/crews/${crew.id}/${scope === 'crew' ? 'awards-setting' : 'my-awards-setting'}`, {
+      method: 'POST',
+      body: { playerId: me.id, showAwards: wanted },
+    });
+    if (data.crews) myCrews = data.crews;
+    syncAwardSetting(crew.id, scope === 'crew' ? { showAwards: data.showAwards } : { myShowAwards: data.myShowAwards });
+  } catch (e) {
+    toast(e.message);
+  }
+  // Re-render from confirmed state (or the old state after an error). The
+  // award DOM is already loaded, so this hides/shows it without a reload.
+  renderAwardSettings();
+}
+
+function renderNewCrewAwardsOption() {
+  const kind = (document.querySelector('input[name="new-crew-kind"]:checked') || {}).value || 'crew';
+  const option = $('new-crew-awards-option');
+  if (option) option.classList.toggle('hidden', kind === 'sesh');
+}
+
 function renderMyCrews() {
   const list = $('my-crews-list');
   if (!list) return;
@@ -1099,6 +1173,7 @@ function renderCrew() {
     renderWinners();
     renderAlmost();
     renderAwards();
+    renderAwardSettings();
     return;
   }
   renderSesh();
@@ -1108,6 +1183,7 @@ function renderCrew() {
   renderWinners();
   renderAlmost();
   renderAwards();
+  renderAwardSettings();
   $('invite-crew-name').textContent = crew.name;
   const leaveBtn = $('btn-leave-crew');
   leaveBtn.textContent = `Leave "${crew.name}"`;
@@ -1750,6 +1826,13 @@ function wireEvents() {
     shareText(text, url);
   });
 
+  document.querySelectorAll('input[name="new-crew-kind"]').forEach(radio => {
+    radio.addEventListener('change', renderNewCrewAwardsOption);
+  });
+  renderNewCrewAwardsOption();
+  $('my-show-awards').addEventListener('change', (e) => saveAwardSetting('mine', e.target));
+  $('crew-show-awards').addEventListener('change', (e) => saveAwardSetting('crew', e.target));
+
   $('btn-create-crew').addEventListener('click', async () => {
     const msg = $('create-crew-msg');
     msg.textContent = '';
@@ -1757,10 +1840,11 @@ function wireEvents() {
     try {
       const data = await api('/api/crews', {
         method: 'POST',
-        body: { playerId: me.id, name: $('new-crew-name').value, kind },
+        body: { playerId: me.id, name: $('new-crew-name').value, kind, showAwards: $('new-crew-show-awards').checked },
       });
       myCrews = data.crews;
       $('new-crew-name').value = '';
+      $('new-crew-show-awards').checked = true;
       await selectCrew(data.crew.id);
       msg.textContent = kind === 'sesh'
         ? `Sesh started — "${data.crew.name}" is live below. Share its join code (${data.crew.joinCode}) with your group and start logging.`
