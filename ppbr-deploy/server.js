@@ -673,9 +673,9 @@ app.post('/api/crews', (req, res) => {
     return bad(res, 400, 'Show awards must be true or false.');
   }
   const k = kind === 'sesh' ? 'sesh' : 'crew';
-  // The choice belongs to regular crews. A Quick Pickle Sesh keeps its
-  // existing breakdown and end-sesh flow exactly as before.
-  const crewShowAwards = k === 'sesh' || showAwards === undefined ? 1 : (showAwards ? 1 : 0);
+  // Same show/hide choice for a regular crew and a Quick Pickle Sesh
+  // (Larry, Dec 10, 2026); omitted defaults ON.
+  const crewShowAwards = showAwards === undefined ? 1 : (showAwards ? 1 : 0);
   let clean = String(name || '').trim().replace(/\s+/g, ' ');
   if (k === 'crew' && clean.length < 2) return bad(res, 400, 'Give your crew a name (at least 2 characters).');
   if (clean.length > 48) clean = clean.slice(0, 48);
@@ -706,12 +706,13 @@ app.post('/api/crews', (req, res) => {
   res.status(201).json({ crew: crews.find(c => c.id === crewId), crews });
 });
 
-/* Daily-awards visibility for a regular crew. This is display only: games
-   still count and the crew-detail API still computes every award, so turning
-   a setting back on brings the same cards and history straight back. The
-   crew-wide choice belongs to the current-member creator alone (a seeded
-   crew with no creator therefore has no crew-wide editor); the personal
-   choice belongs to each current member and affects only their screen. */
+/* Awards visibility for a regular crew or a Quick Pickle Sesh. This is
+   display only: games still count and the crew-detail API still computes
+   every award (daily cards, history, and a sesh's breakdown), so turning a
+   setting back on brings the same awards straight back. The group-wide
+   choice belongs to the current-member creator alone (a seeded crew with no
+   creator therefore has no group-wide editor); the personal choice belongs
+   to each current member and affects only their screen. */
 function awardsSettingContext(req, res) {
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
   if (!crew) { bad(res, 404, 'Crew not found.'); return null; }
@@ -719,10 +720,6 @@ function awardsSettingContext(req, res) {
   const p = getPlayer(Number(playerId));
   if (!p || p.removed_at) { bad(res, 404, 'Player not found.'); return null; }
   if (typeof showAwards !== 'boolean') { bad(res, 400, 'Show awards must be true or false.'); return null; }
-  if ((crew.kind || 'crew') !== 'crew') {
-    bad(res, 400, 'Daily-awards settings are for regular crews — a Quick Pickle Sesh keeps its breakdown.');
-    return null;
-  }
   const member = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, p.id);
   return { crew, p, showAwards, member };
 }
@@ -731,9 +728,10 @@ app.post('/api/crews/:id/awards-setting', (req, res) => {
   const ctx = awardsSettingContext(req, res);
   if (!ctx) return;
   const { crew, p, showAwards, member } = ctx;
-  if (!member) return bad(res, 403, 'You are not a member of this crew.');
+  const noun = crew.kind === 'sesh' ? 'sesh' : 'crew';
+  if (!member) return bad(res, 403, `You are not a member of this ${noun}.`);
   if (!crew.created_by || crew.created_by !== p.id) {
-    return bad(res, 403, 'Only the player who created this crew can change awards for the whole crew.');
+    return bad(res, 403, `Only the player who created this ${noun} can change awards for the whole ${noun}.`);
   }
   db.prepare('UPDATE crews SET show_awards = ? WHERE id = ?').run(showAwards ? 1 : 0, crew.id);
   res.json({ crewId: crew.id, showAwards, crews: playerCrews(p.id) });
@@ -743,7 +741,7 @@ app.post('/api/crews/:id/my-awards-setting', (req, res) => {
   const ctx = awardsSettingContext(req, res);
   if (!ctx) return;
   const { crew, p, showAwards, member } = ctx;
-  if (!member) return bad(res, 403, 'You are not a member of this crew.');
+  if (!member) return bad(res, 403, `You are not a member of this ${crew.kind === 'sesh' ? 'sesh' : 'crew'}.`);
   db.prepare('UPDATE crew_members SET show_awards = ? WHERE crew_id = ? AND player_id = ?')
     .run(showAwards ? 1 : 0, crew.id, p.id);
   res.json({ crewId: crew.id, myShowAwards: showAwards, crews: playerCrews(p.id) });

@@ -1021,8 +1021,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     });
     check('duplicate game: identical score older than 24 hours needs no warning', oldRepeat.status === 201);
 
-    // 21. Crew daily-awards visibility (Larry, Dec 10, 2026): a regular
-    // crew's creator chooses at creation and can change it later; every
+    // 21. Awards visibility (Larry, Dec 10, 2026): a regular crew's OR a
+    // Quick Pickle Sesh's creator chooses at creation and can change it
+    // later; every
     // member also has their own persistent show/hide choice. Display only —
     // the API keeps computing the awards and history while they are hidden.
     check('awards visibility: creation, personal, creator, and history controls are wired with no new tab',
@@ -1124,14 +1125,104 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('awards visibility: regular crews can be created explicitly ON and omitted defaults ON',
       awardsOnCreate.status === 201 && awardsOnCreate.json.crew.showAwards === true &&
       awardsDefaultCreate.status === 201 && awardsDefaultCreate.json.crew.showAwards === true);
-    const awardsSesh = await req('POST', '/api/crews', {
-      playerId: awA.id, name: 'Awards Setting Sesh', kind: 'sesh', showAwards: false,
+    // Same toggle on Create a Sesh (Larry, Dec 10, 2026) — the crew-only
+    // version is NOT complete. Static wiring first: the creation checkbox
+    // is never hidden by kind, its wording follows the type, and hiding
+    // awards touches only award presentation — never the sesh card, its
+    // status line, or the End this sesh button (which sits outside the
+    // #sesh-awards container in the HTML).
+    const applyFn = appJs4.slice(appJs4.indexOf('function applyAwardVisibility'), appJs4.indexOf('function renderAwardSettings'));
+    const newCrewFn = appJs4.slice(appJs4.indexOf('function renderNewCrewAwardsOption'), appJs4.indexOf('function renderMyCrews'));
+    check('awards visibility: sesh creation checkbox stays visible with sesh wording, controls relabel',
+      newCrewFn.includes("classList.remove('hidden')") && !newCrewFn.includes("toggle('hidden'") &&
+      newCrewFn.includes('Show awards for this sesh') && newCrewFn.includes('Show daily awards for this crew') &&
+      appJs4.includes("'Show awards on my screen'") && appJs4.includes("'Show awards for this sesh'") &&
+      appJs4.includes('Awards are off for this sesh') &&
+      homeHtml4.includes('id="new-crew-awards-label"') && homeHtml4.includes('id="crew-show-awards-label"'));
+    check('awards visibility: hiding covers daily cards, history, and sesh breakdown but never End/status',
+      applyFn.includes('[data-award-card]') && applyFn.includes('award-history-card') &&
+      applyFn.includes("$('sesh-awards')") &&
+      !applyFn.includes('btn-end-sesh') && !applyFn.includes('sesh-card') && !applyFn.includes('sesh-sub') &&
+      homeHtml4.indexOf('<div id="sesh-awards"></div>') < homeHtml4.indexOf('id="btn-end-sesh"'));
+    const badSeshCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Bad Awards Sesh', kind: 'sesh', showAwards: 'no',
     });
-    const seshCrewSetting = await req('POST', `/api/crews/${awardsSesh.json.crew.id}/awards-setting`, { playerId: awA.id, showAwards: false });
-    const seshPersonalSetting = await req('POST', `/api/crews/${awardsSesh.json.crew.id}/my-awards-setting`, { playerId: awA.id, showAwards: false });
-    check('awards visibility: Quick Pickle Sesh ignores the regular-crew choice and rejects both settings',
-      awardsSesh.status === 201 && awardsSesh.json.crew.showAwards === true &&
-      seshCrewSetting.status === 400 && seshPersonalSetting.status === 400);
+    check('awards visibility: non-boolean sesh creation setting is rejected', badSeshCreate.status === 400);
+    const awardsSesh = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Quiet Awards Sesh', kind: 'sesh', showAwards: false,
+    });
+    const quietSesh = awardsSesh.json.crew;
+    check('awards visibility: sesh can be created with awards OFF and the choice persists',
+      awardsSesh.status === 201 && quietSesh.kind === 'sesh' &&
+      quietSesh.showAwards === false && quietSesh.myShowAwards === true);
+    for (const p of [awB, awC, awD]) {
+      await req('POST', '/api/crews/join', { playerId: p.id, code: quietSesh.joinCode });
+    }
+    const annPpbrBefore = (await req('GET', `/api/players/${awA.id}`)).json.player.ppbr;
+    const quietSeshGame = await req('POST', '/api/games', {
+      crewId: quietSesh.id, submittedBy: awA.id, partnerId: awC.id, opp1Id: awB.id, opp2Id: awD.id,
+      scoreMine: 11, scoreOpp: 0,
+    });
+    const seshHidden = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awB.id}`);
+    check('awards visibility: hidden sesh still counts games/ratings and returns seshAwards, daily, and history',
+      quietSeshGame.status === 201 && seshHidden.json.crew.showAwards === false &&
+      seshHidden.json.seshAwards.games === 1 && !!seshHidden.json.seshAwards.pimp &&
+      seshHidden.json.seshAwards.pickles.length === 1 &&
+      seshHidden.json.dailyMovers.length > 0 && seshHidden.json.dailyPickles.length > 0 &&
+      seshHidden.json.awardHistory.length > 0 && seshHidden.json.roster.length === 4 &&
+      seshHidden.json.roster.find(r => r.id === awA.id).ppbr > annPpbrBefore);
+    const seshNonCreator = await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awB.id, showAwards: true });
+    const seshNonMemberPersonal = await req('POST', `/api/crews/${quietSesh.id}/my-awards-setting`, { playerId: awE.id, showAwards: false });
+    const seshNonMemberWide = await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awE.id, showAwards: true });
+    const seshBadToggle = await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awA.id, showAwards: 'yes' });
+    check('awards visibility: sesh non-creator, non-member, and non-boolean changes are rejected',
+      seshNonCreator.status === 403 && seshNonMemberPersonal.status === 403 &&
+      seshNonMemberWide.status === 403 && seshBadToggle.status === 400);
+    const seshCreatorOn = await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awA.id, showAwards: true });
+    const seshOn = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awB.id}`);
+    check('awards visibility: sesh creator can turn awards on later and the same awards come back',
+      seshCreatorOn.status === 200 && seshOn.json.crew.showAwards === true &&
+      JSON.stringify(seshOn.json.seshAwards) === JSON.stringify(seshHidden.json.seshAwards) &&
+      JSON.stringify(seshOn.json.awardHistory) === JSON.stringify(seshHidden.json.awardHistory));
+    const seshBenHide = await req('POST', `/api/crews/${quietSesh.id}/my-awards-setting`, { playerId: awB.id, showAwards: false });
+    const seshBenHidden = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awB.id}`);
+    const seshAnnOn = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awA.id}`);
+    const seshBenCrews = (await req('GET', `/api/players/${awB.id}`)).json.crews;
+    check('awards visibility: sesh personal hide persists for that member only and data remains',
+      seshBenHide.status === 200 && seshBenHidden.json.myShowAwards === false &&
+      seshBenCrews.find(c => c.id === quietSesh.id).myShowAwards === false &&
+      seshAnnOn.json.myShowAwards === true && seshBenHidden.json.seshAwards.games === 1 &&
+      seshBenHidden.json.awardHistory.length > 0);
+    await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awA.id, showAwards: false });
+    const seshBothOff = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awB.id}`);
+    await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awA.id, showAwards: true });
+    const seshPersonalRetained = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awB.id}`);
+    check('awards visibility: sesh OFF hides for everyone without erasing the personal choice',
+      seshBothOff.json.crew.showAwards === false && seshBothOff.json.myShowAwards === false &&
+      seshPersonalRetained.json.crew.showAwards === true && seshPersonalRetained.json.myShowAwards === false);
+    const seshBenShow = await req('POST', `/api/crews/${quietSesh.id}/my-awards-setting`, { playerId: awB.id, showAwards: true });
+    check('awards visibility: sesh member can show awards again after hiding them',
+      seshBenShow.status === 200 && seshBenShow.json.myShowAwards === true);
+    // Ending must stay usable while awards are hidden, and the ended sesh
+    // keeps its (still toggleable) award data.
+    await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awA.id, showAwards: false });
+    const seshEndHidden = await req('POST', `/api/crews/${quietSesh.id}/end`, { playerId: awA.id });
+    const seshEnded = await req('GET', `/api/crews/${quietSesh.id}?playerId=${awA.id}`);
+    const seshBackOn = await req('POST', `/api/crews/${quietSesh.id}/awards-setting`, { playerId: awA.id, showAwards: true });
+    check('awards visibility: creator can end a hidden sesh; ended status and awards remain, toggle still works',
+      seshEndHidden.status === 200 && !!seshEnded.json.crew.endedAt &&
+      seshEnded.json.crew.showAwards === false && seshEnded.json.seshAwards.games === 1 &&
+      seshBackOn.status === 200 && seshBackOn.json.showAwards === true);
+    const seshOnCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Loud Awards Sesh', kind: 'sesh', showAwards: true,
+    });
+    const seshDefaultCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Default Awards Sesh', kind: 'sesh',
+    });
+    check('awards visibility: seshes can be created explicitly ON and omitted defaults ON',
+      seshOnCreate.status === 201 && seshOnCreate.json.crew.showAwards === true &&
+      seshDefaultCreate.status === 201 && seshDefaultCreate.json.crew.showAwards === true &&
+      seshDefaultCreate.json.crew.myShowAwards === true);
   } finally {
     server.kill('SIGTERM');
     await sleep(300);
