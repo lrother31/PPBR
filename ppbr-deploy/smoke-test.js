@@ -58,6 +58,12 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('GET / serves the app page', homePage.status === 200);
     check('page links the install manifest and has the home-screen button',
       homeHtml.includes('/manifest.json') && homeHtml.includes('btn-install') && homeHtml.includes('apple-touch-icon'));
+    check('share preview + badge branding wired (Larry, Dec 9, 2026): og/twitter tags, badge favicon, header + onboarding badge',
+      homeHtml.includes('property="og:image"') && homeHtml.includes('https://ppbr.onrender.com/og-image.png') &&
+      homeHtml.includes('name="twitter:card"') && homeHtml.includes('rel="icon" type="image/png" href="/icon-192.png"') &&
+      homeHtml.includes('class="brand-badge"') && homeHtml.includes('class="onboard-badge"'));
+    const ogRes = await fetch(BASE + '/og-image.png');
+    check('og-image.png serves as a PNG', ogRes.status === 200 && (ogRes.headers.get('content-type') || '').includes('image/png'));
     const appJsRes = await req('GET', '/app.js');
     check('app.js carries the same-first-name tile disambiguation',
       appJsRes.status === 200 && appJsRes.text.includes('function tileLabels'));
@@ -69,6 +75,11 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const manifestRes = await fetch(BASE + '/manifest.json');
     const manifest = await manifestRes.json().catch(() => null);
     check('manifest.json serves and names PPI', manifestRes.status === 200 && !!manifest && manifest.short_name === 'PPI');
+    check('install icon is the green-square PPI mark, not the badge (Larry, Dec 9, 2026): manifest + apple-touch-icon point at icon-ppi files',
+      !!manifest && JSON.stringify(manifest.icons || []).includes('/icon-ppi-192.png') && JSON.stringify(manifest.icons || []).includes('/icon-ppi-512.png') &&
+      homeHtml.includes('rel="apple-touch-icon" href="/icon-ppi-512.png"'));
+    const ppiIconRes = await fetch(BASE + '/icon-ppi-512.png');
+    check('green-square install icon serves as PNG', ppiIconRes.status === 200 && (ppiIconRes.headers.get('content-type') || '').includes('image/png'));
     const swRes = await fetch(BASE + '/sw.js');
     check('service worker serves', swRes.status === 200);
     const iconRes = await fetch(BASE + '/icon-192.png');
@@ -187,6 +198,11 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('stats: streaks after one game (W1 / L1)',
       !!stW.streak && stW.streak.type === 'W' && stW.streak.count === 1 &&
       !!stL.streak && stL.streak.type === 'L' && stL.streak.count === 1);
+    const larryTeamAvg = (before[larry.id] + before[adds[1].id]) / 2;
+    const oppTeamAvg = (before[adds[0].id] + before[adds[2].id]) / 2;
+    check('stats: avg diff per game + underdog wins (winner averaged the 11–7 margin; dog win only if his team was rated lower going in)',
+      stW.avgPointDiff === 4 && stL.avgPointDiff === -4 &&
+      stW.underdogWins === (larryTeamAvg < oppTeamAvg ? 1 : 0) && stL.underdogWins === 0);
     check('stats: no pickles yet, best partner is the game partner with 1 win',
       stW.picklesDealt === 0 && stW.picklesEaten === 0 &&
       !!stW.bestPartner && stW.bestPartner.name === adds[1].name && stW.bestPartner.wins === 1 && stW.bestPartner.games === 1);
@@ -482,6 +498,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('why-PPI page exists and is linked from home',
       homeHtml2.includes('id="view-why"') && homeHtml2.includes('Why PPI exists')
       && homeHtml2.includes('id="btn-why"') && homeHtml2.includes('for the rest of us'));
+    check('why-PPI page: "games behind it" section with the reach/thin-ratings argument (Larry, Dec 9, 2026)',
+      homeHtml2.includes('A rating is only as real as the games behind it')
+      && homeHtml2.includes('million-plus rated players') && homeHtml2.includes('might be the more honest one'));
 
     // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
     // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;
@@ -557,9 +576,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       (leaveView.json.roster || []).some(p => p.id === larry.id) &&
       Math.abs(ppiAfterLeave - ppiBeforeLeave) < 0.0005);
 
-    // Member picker: search your other crews by name, tap to add. (Kept
+    // Member picker: search ANY cardholder by name, tap to add. (Kept
     // Dec 9, 2026: adding an EXISTING cardholder to a crew is fine — what
-    // Larry removed is creating a brand-new card for someone else.)
+    // Larry removed is creating a brand-new card for someone else. The
+    // search went global the same evening: it used to only see players
+    // who already shared a crew with the searcher, so someone who signed
+    // up via the general /join link — card, no crew yet — was invisible
+    // here even though the directory could see them.)
     const freshId = ccFresh.json.crew.id;
     const firstLetter = adds[0].name.trim()[0];
     const search = await req('GET', `/api/players/search?by=${larry.id}&q=${encodeURIComponent(firstLetter)}`);
@@ -569,6 +592,21 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const searchNone = await req('GET', `/api/players/search?by=${larry.id}&q=Zzzzz`);
     check('member search: no match returns an empty list',
       searchNone.status === 200 && (searchNone.json.results || []).length === 0, JSON.stringify(searchNone.json).slice(0, 120));
+    // Regression (Larry, Dec 9, 2026): a cardholder in NO crew at all —
+    // the general /join sign-up path — must be findable in the crew
+    // Quick Add search and addable to a crew.
+    const crewless = await req('POST', '/api/players', { name: 'Zelda Crewless', phone: '4805550199', officialDupr: 3.25 });
+    const crewlessSearch = await req('GET', `/api/players/search?by=${larry.id}&q=Zelda`);
+    const crewlessHit = (crewlessSearch.json.results || []).find(p => p.id === crewless.json.player.id);
+    check('member search: a cardholder with no crew is findable (general sign-up regression)',
+      crewless.status === 201 && crewlessSearch.status === 200 && !!crewlessHit &&
+      Array.isArray(crewlessHit.crews) && crewlessHit.crews.length === 0,
+      JSON.stringify(crewlessSearch.json).slice(0, 240));
+    const crewlessAdd = await req('POST', `/api/crews/${freshId}/add-member`, { playerId: larry.id, memberId: crewless.json.player.id });
+    const freshRoster2 = (await req('GET', `/api/crews/${freshId}`)).json.roster;
+    check('add-member: the crewless cardholder joins the crew',
+      crewlessAdd.status === 201 && freshRoster2.some(p => p.id === crewless.json.player.id),
+      JSON.stringify(crewlessAdd.json).slice(0, 200));
     const addMem = await req('POST', `/api/crews/${freshId}/add-member`, { playerId: larry.id, memberId: adds[0].id });
     const freshRoster = (await req('GET', `/api/crews/${freshId}`)).json.roster;
     check('add-member: an existing player joins the new crew with no phone step',
@@ -691,8 +729,27 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('Player card meta shows join date + games (no crew list)',
       appJsRes.text.includes('fmtDate') && appJsRes.text.includes('Joined ${fmtDate(me.createdAt)}') &&
       appJsRes.text.includes('Joined ${fmtDate(p.createdAt)}') && !appJsRes.text.includes('crewNames} •'));
-    check('Formula framing is the signature-formula line (no "closely mirrors" wording left)',
-      homeHtml.includes('our signature formula') && !homeHtml.includes('closely mirrors'));
+    check('Pickle Ninja belt badge: belt helpers in app.js, badge slots + ladder legend in home HTML, meta no longer repeats games',
+      appJsRes.text.includes('beltFor') && appJsRes.text.includes('ninjaSvg') && appJsRes.text.includes('beltBadgeHtml') &&
+      appJsRes.text.includes('Black Belt') && appJsRes.text.includes('Red Belt') && appJsRes.text.includes('beltMiniHtml') &&
+      homeHtml.includes('Bruce Leroy') && homeHtml.includes("Sho'nuff") &&
+      homeHtml.includes('id="my-belt"') && homeHtml.includes('id="pv-belt"') && homeHtml.includes('id="my-next-belt"') &&
+      homeHtml.includes('id="belts-heading"') && appJsRes.text.includes('openBelts') &&
+      appJsRes.text.includes("$('my-belt').addEventListener('click', openBelts)") &&
+      appJsRes.text.includes("$('pv-belt').addEventListener('click', openBelts)") &&
+      homeHtml.includes('Pickle Ninja belts') && homeHtml.includes("don't bet lunch") &&
+      !appJsRes.text.includes('Joined ${fmtDate(me.createdAt)} •') && !appJsRes.text.includes('Joined ${fmtDate(p.createdAt)} •'));
+    check('Logo placement: header (54px badge, safe-area top padding) + footer sign-off — NO badge seal on the player cards (Larry, Dec 9, 2026)',
+      homeHtml.includes('class="app-footer"') && homeHtml.includes('PPI — Pickup Pickleball Index') &&
+      !homeHtml.includes('card-seal') && homeHtml.includes('class="topbar"') &&
+      cssText.includes('.brand-badge { width: 54px') && cssText.includes('.app-footer img { width: 56px') &&
+      cssText.includes('env(safe-area-inset-top'));
+    check('Formula framing: closely mirroring established pickleball rating systems, but with a signature formula purpose-built for pickup pickleball (Larry, Dec 9, 2026)',
+      homeHtml.includes('closely mirroring established pickleball rating systems') && homeHtml.includes('signature formula purpose-built for pickup pickleball'));
+    check('Rating framing: built for pickup pickleball, with no unofficial label or official-status claim (Larry, Dec 10, 2026)',
+      homeHtml.includes('the rating system built for pickup pickleball') &&
+      appJsRes.text.includes('the rating system built for pickup pickleball') &&
+      !homeHtml.toLowerCase().includes('unofficial') && !appJsRes.text.toLowerCase().includes('unofficial'));
     check('Baseline & rebaseline is a collapsed drop-down holding rebaseline + start-over; Remove me stands alone after it',
       homeHtml.includes('id="rebaseline-toggle"') && homeHtml.includes('id="rebaseline-body"') &&
       appJsRes.text.includes("$('rebaseline-toggle')") &&
@@ -714,6 +771,13 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       homeHtml3.includes('id="qg-partner-search"') && homeHtml3.includes('id="qg-opp-search"') &&
       homeHtml3.includes('Step 1 — Find your partner') && homeHtml3.includes('Step 2 — Find your two opponents') &&
       appJs3.includes('runQuickSearch') && appJs3.includes('ppbr.onrender.com/join'));
+    check('quick game team boxes: your tile always first in the green box, picked tiles STAY in the boxes (Larry, Dec 9, 2026)',
+      homeHtml3.includes('id="qg-partner-slot" class="slot tiles-slot"') && homeHtml3.includes('id="qg-opp-slot" class="slot tiles-slot"') &&
+      appJs3.includes('function qSlotTile') && appJs3.includes("qSlotTile(me, 'you'") &&
+      appJs3.includes('their tile lands here, next to yours') && appJs3.includes('their tiles stay here'));
+    check('quick game results: a picked player\'s tile disappears from the search results — no duplicate third tile (Larry, Dec 9, 2026)',
+      appJs3.includes("qPicks.partner ? [] : qPartnerResults") &&
+      appJs3.includes('qOppResults.filter(p => !qPicks.opps.includes(p.id))'));
     // Confirmations (Dec 9, 2026): removing your card and vetoing a game
     // both ask first via a modal; the destructive call only happens after
     // Yes. Undo-veto gets NO modal.
@@ -761,6 +825,12 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('quick game: rating history row written for the game',
       qHist.json.history.some(r => r.type === 'game' && r.gameId === qg1.json.game.id));
     const qStats = (await req('GET', `/api/players/${qA.id}`)).json.player.stats;
+    check('stats table shows Avg Diff + Underdog W and no PF/PA columns (Larry, Dec 9, 2026)',
+      homeHtml.includes('Avg Diff') && homeHtml.includes('Underdog W') &&
+      homeHtml.includes('id="stat-dogs"') && homeHtml.includes('id="pv-stat-dogs"') &&
+      !homeHtml.includes('id="stat-pf"') && !homeHtml.includes('id="pv-stat-pf"') &&
+      appJsRes.text.includes('avgPointDiff') && appJsRes.text.includes('underdogWins') &&
+      appJsRes.text.includes("loadShareImg('/icon-512.png')"));
     check('quick game: lifetime stats include it (1 win, 11–6 points)',
       !!qStats && qStats.wins === 1 && qStats.pointsFor === 11 && qStats.pointsAgainst === 6);
     const qGamesList = await req('GET', `/api/players/${qA.id}/games`);
@@ -828,6 +898,44 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       submittedBy: qA.id, partnerId: qB.id, opp1Id: qC.id, opp2Id: tempQ.json.player.id, scoreMine: 11, scoreOpp: 5,
     });
     check('quick game: a removed player is rejected', rmGame.status === 400, JSON.stringify(rmGame.json).slice(0, 160));
+
+    // 19. Announcement banner + feedback (Larry, Dec 9, 2026): the banner
+    // copy rotates every 3 days from a built-in pool; a phone-gated admin
+    // post overrides it for 3 days; feedback lands in a gated list.
+    const homeHtml4 = await (await fetch(BASE + '/')).text();
+    const appJs4 = await (await fetch(BASE + '/app.js')).text();
+    check('announcement: banner card + feedback view in the page, tab bar still 4 tabs',
+      homeHtml4.includes('id="announce-card"') && homeHtml4.includes('id="btn-feedback-open"') &&
+      homeHtml4.includes('id="view-feedback"') && homeHtml4.includes('id="fb-message"') &&
+      (homeHtml4.match(/data-view=/g) || []).length === 4);
+    check('announcement: client rests a dismissal 4 days per message id (Larry, Dec 9, 2026)',
+      appJs4.includes('ppbr_announce_dismissed') && appJs4.includes('4 * 86400000') &&
+      appJs4.includes('function loadAnnouncement') && appJs4.includes('async function sendFeedback'));
+    const annRot = await req('GET', '/api/announcement');
+    check('announcement: rotation serves a message with no admin post',
+      annRot.status === 200 && !!annRot.json.announcement &&
+      String(annRot.json.announcement.id).startsWith('rot-') && !annRot.json.announcement.text.includes('Larry'),
+      JSON.stringify(annRot.json).slice(0, 160));
+    const annBad = await req('POST', '/api/admin/announcement', { playerId: larry.id, phone: '480-555-0000', text: 'Nope' });
+    check('announcement: wrong phone cannot post (403)', annBad.status === 403);
+    const annSet = await req('POST', '/api/admin/announcement', { playerId: larry.id, phone: '480-824-8218', text: 'One-off test announcement' });
+    check('announcement: admin post accepted', annSet.status === 200 && annSet.json.ok === true);
+    const annNow = await req('GET', '/api/announcement');
+    check('announcement: fresh admin post overrides the rotation',
+      annNow.json.announcement.text === 'One-off test announcement' && annNow.json.announcement.id === annSet.json.announcement.id);
+    const fbGhost = await req('POST', '/api/feedback', { playerId: 99999, message: 'boo' });
+    check('feedback: unknown player rejected (404)', fbGhost.status === 404);
+    const fbEmpty = await req('POST', '/api/feedback', { playerId: larry.id, message: '   ' });
+    check('feedback: empty message rejected (400)', fbEmpty.status === 400);
+    const fbOk = await req('POST', '/api/feedback', { playerId: larry.id, name: 'Larry', message: 'The belts are a big dill.' });
+    check('feedback: a cardholder can send feedback', fbOk.status === 200 && fbOk.json.ok === true);
+    const fbListBad = await req('POST', '/api/admin/feedback-list', { playerId: larry.id, phone: '480-555-0000' });
+    check('feedback: wrong phone cannot read the list (403)', fbListBad.status === 403);
+    const fbList = await req('POST', '/api/admin/feedback-list', { playerId: larry.id, phone: '480-824-8218' });
+    check('feedback: gated list returns the note with the sender name',
+      fbList.status === 200 && fbList.json.feedback.length === 1 &&
+      fbList.json.feedback[0].message === 'The belts are a big dill.' &&
+      fbList.json.feedback[0].player_name === 'Larry Rother');
   } finally {
     server.kill('SIGTERM');
     await sleep(300);
