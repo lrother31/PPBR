@@ -264,11 +264,6 @@
       <button id="btn-feedback-send" class="btn primary big" type="button">Send feedback</button>
       <p class="muted small" style="text-align:center">No account, no email — just this form.</p>
     </div>
-    <div id="fb-thanks" class="card hidden">
-      <h2>🙏 Got it — thanks!</h2>
-      <p class="muted">Every single one gets read. Even the sarcastic ones. <em>Especially</em> the sarcastic ones.</p>
-      <button id="btn-feedback-done" class="btn primary" type="button">Back to my card</button>
-    </div>
   </section>
 
   <!-- ======================= PLAYER CARD (viewing a crew member) ======================= -->
@@ -629,6 +624,13 @@
     <p id="duplicate-game-detail" class="muted small"></p>
     <button id="duplicate-game-yes" class="btn primary">Yes, log it</button>
     <button id="duplicate-game-cancel" class="btn">Cancel</button>
+  </div>
+</div>
+
+<div id="feedback-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Feedback sent">
+  <div class="modal-card">
+    <p>Got it — thanks for the feedback. Alfred runs our small but mighty development team (the headband is mostly for morale), and we’ll take your request seriously. Seriously. Thanks for helping make PPI the best it can be — you’re kind of a Big Dill.</p>
+    <button id="btn-feedback-done" class="btn primary" type="button">Back to my card</button>
   </div>
 </div>
 

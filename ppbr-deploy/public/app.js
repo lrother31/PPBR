@@ -239,20 +239,28 @@ function renderAnnouncement() {
   card.classList.remove('hidden');
 }
 
+function clearFeedbackForm() {
+  $('fb-message').value = '';
+  $('fb-name').value = '';
+  $('fb-msg').textContent = '';
+}
+
 async function sendFeedback() {
   const message = $('fb-message').value.trim();
   if (!message) { $('fb-msg').textContent = 'Write a little something first.'; return; }
+  const sendButton = $('btn-feedback-send');
+  sendButton.disabled = true;
   try {
     await api('/api/feedback', {
       method: 'POST',
       body: { playerId: me.id, name: $('fb-name').value.trim(), message },
     });
-    $('fb-message').value = '';
-    $('fb-msg').textContent = '';
-    $('fb-thanks').classList.remove('hidden');
-    toast('Feedback sent — thanks!');
+    clearFeedbackForm();
+    $('feedback-modal').classList.remove('hidden');
   } catch (e) {
     $('fb-msg').textContent = (e && e.message) || 'Could not send — try again.';
+  } finally {
+    sendButton.disabled = false;
   }
 }
 
@@ -1778,11 +1786,15 @@ function wireEvents() {
     $('announce-card').classList.add('hidden');
   });
   $('btn-feedback-open').addEventListener('click', () => {
-    $('fb-thanks').classList.add('hidden');
+    $('feedback-modal').classList.add('hidden');
     switchView('feedback');
   });
   $('btn-feedback-back').addEventListener('click', () => switchView('home'));
-  $('btn-feedback-done').addEventListener('click', () => switchView('home'));
+  $('btn-feedback-done').addEventListener('click', () => {
+    $('feedback-modal').classList.add('hidden');
+    clearFeedbackForm();
+    switchView('home');
+  });
   $('btn-feedback-send').addEventListener('click', sendFeedback);
   $('btn-explainer').addEventListener('click', () => switchView('explainer'));
   $('my-belt').addEventListener('click', openBelts);
