@@ -498,9 +498,12 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     check('why-PPI page exists and is linked from home',
       homeHtml2.includes('id="view-why"') && homeHtml2.includes('Why PPI exists')
       && homeHtml2.includes('id="btn-why"') && homeHtml2.includes('for the rest of us'));
-    check('why-PPI page: "games behind it" section with the reach/thin-ratings argument (Larry, Dec 9, 2026)',
+    check('why-PPI page: shortened "games behind it" section (Larry, Dec 10, 2026)',
       homeHtml2.includes('A rating is only as real as the games behind it')
-      && homeHtml2.includes('million-plus rated players') && homeHtml2.includes('might be the more honest one'));
+      && homeHtml2.includes('million-plus rated players')
+      && homeHtml2.includes('averaging about 10 games per rated player')
+      && homeHtml2.includes('which might be the most honest rating')
+      && !homeHtml2.includes("PPI isn't the official number"));
 
     // 13. Crew creator (Dec 7, 2026): anyone with a card can create a regular
     // crew or a Quick Pickle Sesh; one PPBR follows the player across crews;
