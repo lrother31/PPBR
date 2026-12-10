@@ -27,7 +27,9 @@
  *      new players move faster (1.4x for their first 5 games, settling to
  *      0.8x after 30). In established ratings the ramp settles a new rating;
  *      in PPI it is also the correction window for a self-reported baseline
- *      that may be rounded, stale, or optimistic.
+ *      that may be rounded, stale, or optimistic. A later recalibration
+ *      gets a quick 10-counted-game version of that window: 1.4x for the
+ *      first five games, 1.15x for the next five, then the normal rate.
  *
  * Every game still moves a player only a small step (hard cap ±0.12), and
  * both partners on a team move by the same amount.
@@ -63,6 +65,26 @@ function experienceFactor(gamesPlayed) {
 }
 
 /**
+ * Recalibration factor, based on counted games already played since the
+ * player's latest rebaseline: 1.4x for games 1-5, 1.15x for games 6-10,
+ * and no boost after that. Null/undefined means the player has not
+ * recalibrated.
+ */
+function recalibrationFactor(countedGamesSinceRecalibration) {
+  if (countedGamesSinceRecalibration === null || countedGamesSinceRecalibration === undefined) return 0;
+  if (countedGamesSinceRecalibration < 5) return 1.4;
+  if (countedGamesSinceRecalibration < 10) return 1.15;
+  return 0;
+}
+
+/** A recalibration can speed a player up, but never slow a new player down. */
+function movementFactor(gamesPlayed, countedGamesSinceRecalibration) {
+  return Math.max(
+    experienceFactor(gamesPlayed),
+    recalibrationFactor(countedGamesSinceRecalibration));
+}
+
+/**
  * Movement taper for when the higher-rated team wins: full weight when the
  * teams are within 0.25, easing to a quarter beyond 0.75. Upsets (and games
  * between level teams) always count in full.
@@ -76,7 +98,9 @@ function gapWeight(gap) {
 
 /**
  * Compute per-player deltas for a doubles game.
- * players: { a1, a2, b1, b2 } each { id, ppbr, games_played }
+ * players: { a1, a2, b1, b2 } each { id, ppbr, games_played,
+ *   recalibration_games? } — the optional last field is that player's
+ *   counted games since their latest rebaseline (null if none).
  * Returns { playerId: delta }.
  */
 function computeDeltas({ a1, a2, b1, b2 }, scoreA, scoreB) {
@@ -95,7 +119,7 @@ function computeDeltas({ a1, a2, b1, b2 }, scoreA, scoreB) {
 
   const deltas = {};
   const side = (p, share, exp, winProb, won) => {
-    let raw = experienceFactor(p.games_played) *
+    let raw = movementFactor(p.games_played, p.recalibration_games) *
       (K_RESULT * ((won ? 1 : 0) - winProb) + K_MARGIN * (share - exp));
     raw *= w;
     if (won && raw < MIN_MOVE) raw = MIN_MOVE;   // a win never costs rating
@@ -115,4 +139,4 @@ function clamp(v) {
 
 const round3 = (v) => Math.round(v * 1000) / 1000;
 
-module.exports = { computeDeltas, expectedShare, expectedWinProb, experienceFactor, gapWeight, round3, MAX_MOVE };
+module.exports = { computeDeltas, expectedShare, expectedWinProb, experienceFactor, recalibrationFactor, movementFactor, gapWeight, round3, MAX_MOVE };
