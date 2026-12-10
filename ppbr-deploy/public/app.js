@@ -72,6 +72,10 @@ function fmtDate(iso) {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
+function ratingDateText(p) {
+  if (!p || !p.ratingEnteredAt) return '';
+  return `${p.ratingEntryType === 'rebaseline' ? 'Recalibrated' : 'Entered'} ${fmtDate(p.ratingEnteredAt)}`;
+}
 function trendHtml(v) {
   if (v > 0.0005) return `<span class="up">▲ +${fmt(v)}</span>`;
   if (v < -0.0005) return `<span class="down">▼ ${fmt(v)}</span>`;
@@ -281,6 +285,7 @@ function renderHome() {
     : `<strong>Red Belt Grandmaster</strong> — you are the Sho'nuff of this crew. There is no next belt.`;
   $('my-ppbr').textContent = fmt(me.ppbr);
   $('my-dupr').textContent = fmt(me.officialDupr);
+  $('my-rating-date').textContent = ratingDateText(me);
   $('trend7').innerHTML = trendHtml(me.trend7);
   $('trend14').innerHTML = trendHtml(me.trend14);
   if (me.stats) {
@@ -1261,6 +1266,7 @@ function renderPlayerView(p, games, crews) {
   $('pv-belt').innerHTML = beltBadgeHtml(p);
   $('pv-ppbr').textContent = fmt(p.ppbr);
   $('pv-dupr').textContent = fmt(p.officialDupr);
+  $('pv-rating-date').textContent = ratingDateText(p);
   $('pv-trend7').innerHTML = trendHtml(p.trend7);
   $('pv-trend14').innerHTML = trendHtml(p.trend14);
   const s = p.stats;
