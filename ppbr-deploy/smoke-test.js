@@ -848,6 +848,9 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     for (const p of [larry, adds[0], adds[1], fourth]) q2Before[p.id] = (await req('GET', `/api/players/${p.id}`)).json.player.ppbr;
     const qg2 = await req('POST', '/api/games', {
       submittedBy: larry.id, partnerId: adds[0].id, opp1Id: adds[1].id, opp2Id: fourth.id, scoreMine: 11, scoreOpp: 0,
+      // This intentionally repeats the sesh shutout above, so it carries the
+      // same explicit confirmation the duplicate popup sends.
+      confirmDuplicate: true,
     });
     check('quick game: shutout between crew members logs fine with no crewId',
       qg2.status === 201 && qg2.json.game.crewId === null);
@@ -939,6 +942,196 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       fbList.status === 200 && fbList.json.feedback.length === 1 &&
       fbList.json.feedback[0].message === 'The belts are a big dill.' &&
       fbList.json.feedback[0].player_name === 'Larry Rother');
+
+    // 20. Duplicate-game guard (Larry, Dec 10, 2026): identical teams and
+    // score inside 24 hours stop at a confirmation popup, even when another
+    // player enters it from the other side of the net. Confirming logs the
+    // genuine rematch; changed scores/partnerships, voided games, and games
+    // older than 24 hours go straight through.
+    check('duplicate game: popup and explicit confirmation are wired in the client',
+      homeHtml4.includes('id="duplicate-game-modal"') &&
+      homeHtml4.includes('It looks like this game was already logged. Are you sure you want to log it?') &&
+      appJs4.includes("e.data.code === 'POSSIBLE_DUPLICATE_GAME'") &&
+      appJs4.includes('confirmDuplicate: true'));
+    const dupPlayers = [];
+    for (const [name, phone] of [['Duplicate Ann', '480-555-0401'], ['Duplicate Ben', '480-555-0402'],
+      ['Duplicate Cat', '480-555-0403'], ['Duplicate Dan', '480-555-0404']]) {
+      const created = await req('POST', '/api/players', { name, officialDupr: 3.5, phone });
+      dupPlayers.push(created.json.player);
+    }
+    const [dA, dB, dC, dD] = dupPlayers;
+    const dupFirst = await req('POST', '/api/games', {
+      submittedBy: dA.id, partnerId: dB.id, opp1Id: dC.id, opp2Id: dD.id, scoreMine: 11, scoreOpp: 6,
+    });
+    check('duplicate game: first score logs normally', dupFirst.status === 201);
+    const dupRatingBefore = (await req('GET', `/api/players/${dA.id}`)).json.player.ppbr;
+    const dupSecond = await req('POST', '/api/games', {
+      // Another player, from the losing team, with both teams' player order
+      // swapped: 6-11 here is exactly the 11-6 game above.
+      submittedBy: dD.id, partnerId: dC.id, opp1Id: dB.id, opp2Id: dA.id, scoreMine: 6, scoreOpp: 11,
+    });
+    check('duplicate game: identical teams and score inside 24 hours require confirmation',
+      dupSecond.status === 409 && dupSecond.json.code === 'POSSIBLE_DUPLICATE_GAME' &&
+      dupSecond.json.existingGame.id === dupFirst.json.game.id &&
+      dupSecond.json.existingGame.submittedByName === 'Duplicate Ann',
+      JSON.stringify(dupSecond.json).slice(0, 220));
+    const dupAfterWarning = (await req('GET', `/api/players/${dA.id}`)).json.player;
+    check('duplicate game: warning happens before ratings or game count move',
+      dupAfterWarning.ppbr === dupRatingBefore && dupAfterWarning.gamesPlayed === 1);
+    const dupConfirmed = await req('POST', '/api/games', {
+      submittedBy: dD.id, partnerId: dC.id, opp1Id: dB.id, opp2Id: dA.id, scoreMine: 6, scoreOpp: 11,
+      confirmDuplicate: true,
+    });
+    check('duplicate game: explicit confirmation logs a genuine identical rematch',
+      dupConfirmed.status === 201 && dupConfirmed.json.game.status === 'counted');
+    const dupDifferentScore = await req('POST', '/api/games', {
+      submittedBy: dA.id, partnerId: dB.id, opp1Id: dC.id, opp2Id: dD.id, scoreMine: 11, scoreOpp: 7,
+    });
+    check('duplicate game: same teams with a different score need no warning', dupDifferentScore.status === 201);
+    const dupDifferentTeams = await req('POST', '/api/games', {
+      submittedBy: dA.id, partnerId: dC.id, opp1Id: dB.id, opp2Id: dD.id, scoreMine: 11, scoreOpp: 6,
+    });
+    check('duplicate game: same score with different partnerships needs no warning', dupDifferentTeams.status === 201);
+    const dupVoided = await req('POST', '/api/games', {
+      submittedBy: dA.id, partnerId: dB.id, opp1Id: dC.id, opp2Id: dD.id, scoreMine: 11, scoreOpp: 2,
+    });
+    await req('POST', `/api/games/${dupVoided.json.game.id}/veto`, { playerId: dC.id });
+    const dupAfterVoid = await req('POST', '/api/games', {
+      submittedBy: dC.id, partnerId: dD.id, opp1Id: dA.id, opp2Id: dB.id, scoreMine: 2, scoreOpp: 11,
+    });
+    check('duplicate game: a voided game does not trigger the warning', dupAfterVoid.status === 201);
+
+    const oldPlayers = [];
+    for (const [name, phone] of [['Old Ann', '480-555-0411'], ['Old Ben', '480-555-0412'],
+      ['Old Cat', '480-555-0413'], ['Old Dan', '480-555-0414']]) {
+      const created = await req('POST', '/api/players', { name, officialDupr: 3.5, phone });
+      oldPlayers.push(created.json.player);
+    }
+    const [oA, oB, oC, oD] = oldPlayers;
+    const oldGame = await req('POST', '/api/games', {
+      submittedBy: oA.id, partnerId: oB.id, opp1Id: oC.id, opp2Id: oD.id, scoreMine: 11, scoreOpp: 4,
+    });
+    const { DatabaseSync } = require('node:sqlite');
+    const scratch = new DatabaseSync(DB);
+    scratch.prepare('UPDATE games SET created_at = ? WHERE id = ?')
+      .run(new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(), oldGame.json.game.id);
+    scratch.close();
+    const oldRepeat = await req('POST', '/api/games', {
+      submittedBy: oC.id, partnerId: oD.id, opp1Id: oA.id, opp2Id: oB.id, scoreMine: 4, scoreOpp: 11,
+    });
+    check('duplicate game: identical score older than 24 hours needs no warning', oldRepeat.status === 201);
+
+    // 21. Crew daily-awards visibility (Larry, Dec 10, 2026): a regular
+    // crew's creator chooses at creation and can change it later; every
+    // member also has their own persistent show/hide choice. Display only —
+    // the API keeps computing the awards and history while they are hidden.
+    check('awards visibility: creation, personal, creator, and history controls are wired with no new tab',
+      homeHtml4.includes('id="new-crew-show-awards" type="checkbox" checked') &&
+      homeHtml4.includes('Show daily awards for this crew') &&
+      homeHtml4.includes('id="my-show-awards"') && homeHtml4.includes('Show daily awards on my screen') &&
+      homeHtml4.includes('id="crew-show-awards"') && homeHtml4.includes('id="award-history-card"') &&
+      (homeHtml4.match(/data-view=/g) || []).length === 4 &&
+      appJs4.includes('function renderAwardSettings') && appJs4.includes('function applyAwardVisibility') &&
+      appJs4.includes("'awards-setting'") && appJs4.includes("'my-awards-setting'") &&
+      appJs4.includes('myBox.disabled = !crewOn') &&
+      appJs4.includes("showAwards: $('new-crew-show-awards').checked"));
+    const ocotilloAwards = await req('GET', `/api/crews/${crewId}?playerId=${larry.id}`);
+    check('awards visibility: seeded/existing crew and membership default ON',
+      boot.json.crews[0].showAwards === true && ocotilloAwards.json.crew.showAwards === true &&
+      ocotilloAwards.json.myShowAwards === true);
+    const seededCrewWide = await req('POST', `/api/crews/${crewId}/awards-setting`, { playerId: larry.id, showAwards: false });
+    check('awards visibility: an arbitrary member cannot change a seeded null-creator crew for everyone',
+      seededCrewWide.status === 403);
+    const ocotilloHide = await req('POST', `/api/crews/${crewId}/my-awards-setting`, { playerId: larry.id, showAwards: false });
+    const ocotilloHidden = await req('GET', `/api/crews/${crewId}?playerId=${larry.id}`);
+    check('awards visibility: a member can hide awards in an existing crew while award data remains',
+      ocotilloHide.status === 200 && ocotilloHidden.json.crew.showAwards === true &&
+      ocotilloHidden.json.myShowAwards === false && ocotilloHidden.json.awardHistory.length > 0);
+    const ocotilloShow = await req('POST', `/api/crews/${crewId}/my-awards-setting`, { playerId: larry.id, showAwards: true });
+    check('awards visibility: that member can show their awards again',
+      ocotilloShow.status === 200 && ocotilloShow.json.myShowAwards === true);
+
+    const awardPlayers = [];
+    for (const [name, phone] of [['Awards Ann', '480-555-0421'], ['Awards Ben', '480-555-0422'],
+      ['Awards Cat', '480-555-0423'], ['Awards Dan', '480-555-0424'], ['Awards Eve', '480-555-0425']]) {
+      const created = await req('POST', '/api/players', { name, officialDupr: 3.5, phone });
+      awardPlayers.push(created.json.player);
+    }
+    const [awA, awB, awC, awD, awE] = awardPlayers;
+    const badAwardsCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Bad Awards Setting', kind: 'crew', showAwards: 'no',
+    });
+    check('awards visibility: non-boolean creation setting is rejected', badAwardsCreate.status === 400);
+    const awardsOffCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Quiet Awards Crew', kind: 'crew', showAwards: false,
+    });
+    const quietCrew = awardsOffCreate.json.crew;
+    check('awards visibility: regular crew can be created with awards OFF',
+      awardsOffCreate.status === 201 && quietCrew.showAwards === false && quietCrew.myShowAwards === true);
+    for (const p of [awB, awC, awD]) {
+      await req('POST', '/api/crews/join', { playerId: p.id, code: quietCrew.joinCode });
+    }
+    const quietGame = await req('POST', '/api/games', {
+      crewId: quietCrew.id, submittedBy: awA.id, partnerId: awB.id, opp1Id: awC.id, opp2Id: awD.id,
+      scoreMine: 11, scoreOpp: 0,
+    });
+    const quietHidden = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awB.id}`);
+    check('awards visibility: hidden crew still counts games and returns daily awards plus history',
+      quietGame.status === 201 && quietHidden.json.crew.showAwards === false &&
+      quietHidden.json.dailyMovers.length > 0 && quietHidden.json.dailyPickles.length > 0 &&
+      quietHidden.json.awardHistory.length > 0 && quietHidden.json.roster.length === 4);
+    const nonCreatorCrewWide = await req('POST', `/api/crews/${quietCrew.id}/awards-setting`, { playerId: awB.id, showAwards: true });
+    const nonMemberPersonal = await req('POST', `/api/crews/${quietCrew.id}/my-awards-setting`, { playerId: awE.id, showAwards: false });
+    const nonMemberCrewWide = await req('POST', `/api/crews/${quietCrew.id}/awards-setting`, { playerId: awE.id, showAwards: true });
+    const badAwardsToggle = await req('POST', `/api/crews/${quietCrew.id}/awards-setting`, { playerId: awA.id, showAwards: 'yes' });
+    check('awards visibility: non-creator, non-member, and non-boolean changes are rejected',
+      nonCreatorCrewWide.status === 403 && nonMemberPersonal.status === 403 &&
+      nonMemberCrewWide.status === 403 && badAwardsToggle.status === 400);
+    const creatorOn = await req('POST', `/api/crews/${quietCrew.id}/awards-setting`, { playerId: awA.id, showAwards: true });
+    const quietOn = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awB.id}`);
+    check('awards visibility: creator can turn the crew setting on later',
+      creatorOn.status === 200 && creatorOn.json.showAwards === true && quietOn.json.crew.showAwards === true);
+    const benHide = await req('POST', `/api/crews/${quietCrew.id}/my-awards-setting`, { playerId: awB.id, showAwards: false });
+    const benHidden = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awB.id}`);
+    const annStillOn = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awA.id}`);
+    const benCrews = (await req('GET', `/api/players/${awB.id}`)).json.crews;
+    check('awards visibility: personal hide persists for that member only and data remains',
+      benHide.status === 200 && benHidden.json.myShowAwards === false &&
+      benCrews.find(c => c.id === quietCrew.id).myShowAwards === false &&
+      annStillOn.json.myShowAwards === true && benHidden.json.awardHistory.length > 0);
+    await req('POST', `/api/crews/${quietCrew.id}/awards-setting`, { playerId: awA.id, showAwards: false });
+    const bothOff = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awB.id}`);
+    await req('POST', `/api/crews/${quietCrew.id}/awards-setting`, { playerId: awA.id, showAwards: true });
+    const personalRetained = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awB.id}`);
+    check('awards visibility: crew OFF hides for everyone without erasing the personal choice',
+      bothOff.json.crew.showAwards === false && bothOff.json.myShowAwards === false &&
+      personalRetained.json.crew.showAwards === true && personalRetained.json.myShowAwards === false);
+    const benShow = await req('POST', `/api/crews/${quietCrew.id}/my-awards-setting`, { playerId: awB.id, showAwards: true });
+    check('awards visibility: member can show awards again after hiding them',
+      benShow.status === 200 && benShow.json.myShowAwards === true);
+    await req('POST', `/api/crews/${quietCrew.id}/my-awards-setting`, { playerId: awB.id, showAwards: false });
+    await req('POST', `/api/crews/${quietCrew.id}/leave`, { playerId: awB.id });
+    await req('POST', '/api/crews/join', { playerId: awB.id, code: quietCrew.joinCode });
+    const rejoined = await req('GET', `/api/crews/${quietCrew.id}?playerId=${awB.id}`);
+    check('awards visibility: rejoining starts with the sane personal default ON',
+      rejoined.json.myShowAwards === true);
+    const awardsOnCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Loud Awards Crew', kind: 'crew', showAwards: true,
+    });
+    const awardsDefaultCreate = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Default Awards Crew', kind: 'crew',
+    });
+    check('awards visibility: regular crews can be created explicitly ON and omitted defaults ON',
+      awardsOnCreate.status === 201 && awardsOnCreate.json.crew.showAwards === true &&
+      awardsDefaultCreate.status === 201 && awardsDefaultCreate.json.crew.showAwards === true);
+    const awardsSesh = await req('POST', '/api/crews', {
+      playerId: awA.id, name: 'Awards Setting Sesh', kind: 'sesh', showAwards: false,
+    });
+    const seshCrewSetting = await req('POST', `/api/crews/${awardsSesh.json.crew.id}/awards-setting`, { playerId: awA.id, showAwards: false });
+    const seshPersonalSetting = await req('POST', `/api/crews/${awardsSesh.json.crew.id}/my-awards-setting`, { playerId: awA.id, showAwards: false });
+    check('awards visibility: Quick Pickle Sesh ignores the regular-crew choice and rejects both settings',
+      awardsSesh.status === 201 && awardsSesh.json.crew.showAwards === true &&
+      seshCrewSetting.status === 400 && seshPersonalSetting.status === 400);
   } finally {
     server.kill('SIGTERM');
     await sleep(300);

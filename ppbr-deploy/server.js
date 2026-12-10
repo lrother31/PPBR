@@ -162,9 +162,10 @@ function validDupr(v) {
 
 app.get('/api/bootstrap', (req, res) => {
   const crews = db.prepare(`
-    SELECT c.id, c.name, c.join_code AS joinCode,
+    SELECT c.id, c.name, c.join_code AS joinCode, c.show_awards AS showAwards,
            (SELECT COUNT(*) FROM crew_members m WHERE m.crew_id = c.id) AS memberCount
-    FROM crews c ORDER BY c.id`).all();
+    FROM crews c ORDER BY c.id`).all()
+    .map(c => ({ ...c, showAwards: c.showAwards !== 0 }));
   const playerCount = db.prepare('SELECT COUNT(*) AS n FROM players WHERE removed_at IS NULL').get().n;
   res.json({ crews, playerCount });
 });
@@ -654,8 +655,10 @@ app.post('/api/admin/feedback-list', (req, res) => {
    powers the crew switcher on the Crew tab. */
 function playerCrews(playerId) {
   return db.prepare(`SELECT c.id, c.name, c.join_code AS joinCode, c.kind, c.created_by AS createdBy, c.ended_at AS endedAt,
-      (SELECT COUNT(*) FROM crew_members m WHERE m.crew_id = c.id) AS memberCount
-    FROM crews c JOIN crew_members m ON m.crew_id = c.id WHERE m.player_id = ? ORDER BY c.id`).all(playerId);
+      c.show_awards AS showAwards, m.show_awards AS myShowAwards,
+      (SELECT COUNT(*) FROM crew_members mm WHERE mm.crew_id = c.id) AS memberCount
+    FROM crews c JOIN crew_members m ON m.crew_id = c.id WHERE m.player_id = ? ORDER BY c.id`).all(playerId)
+    .map(c => ({ ...c, showAwards: c.showAwards !== 0, myShowAwards: c.myShowAwards !== 0 }));
 }
 
 /* Create a crew or a Quick Pickle Sesh. Anyone with a player card can create
@@ -663,10 +666,16 @@ function playerCrews(playerId) {
    A player's ONE PPBR lives on their player record, so it follows them into
    every crew and sesh automatically. */
 app.post('/api/crews', (req, res) => {
-  const { playerId, name, kind } = req.body || {};
+  const { playerId, name, kind, showAwards } = req.body || {};
   const p = getPlayer(Number(playerId));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  if (showAwards !== undefined && typeof showAwards !== 'boolean') {
+    return bad(res, 400, 'Show awards must be true or false.');
+  }
   const k = kind === 'sesh' ? 'sesh' : 'crew';
+  // The choice belongs to regular crews. A Quick Pickle Sesh keeps its
+  // existing breakdown and end-sesh flow exactly as before.
+  const crewShowAwards = k === 'sesh' || showAwards === undefined ? 1 : (showAwards ? 1 : 0);
   let clean = String(name || '').trim().replace(/\s+/g, ' ');
   if (k === 'crew' && clean.length < 2) return bad(res, 400, 'Give your crew a name (at least 2 characters).');
   if (clean.length > 48) clean = clean.slice(0, 48);
@@ -685,8 +694,8 @@ app.post('/api/crews', (req, res) => {
   if (!code) return bad(res, 500, 'Could not create a join code — try again.');
   const ts = nowIso();
   const crewId = tx(() => {
-    const info = db.prepare('INSERT INTO crews (name, join_code, created_at, created_by, kind) VALUES (?, ?, ?, ?, ?)')
-      .run(clean, code, ts, p.id, k);
+    const info = db.prepare('INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(clean, code, ts, p.id, k, crewShowAwards);
     const id = Number(info.lastInsertRowid);
     db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(id, p.id, ts);
     db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
@@ -695,6 +704,49 @@ app.post('/api/crews', (req, res) => {
   });
   const crews = playerCrews(p.id);
   res.status(201).json({ crew: crews.find(c => c.id === crewId), crews });
+});
+
+/* Daily-awards visibility for a regular crew. This is display only: games
+   still count and the crew-detail API still computes every award, so turning
+   a setting back on brings the same cards and history straight back. The
+   crew-wide choice belongs to the current-member creator alone (a seeded
+   crew with no creator therefore has no crew-wide editor); the personal
+   choice belongs to each current member and affects only their screen. */
+function awardsSettingContext(req, res) {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) { bad(res, 404, 'Crew not found.'); return null; }
+  const { playerId, showAwards } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p || p.removed_at) { bad(res, 404, 'Player not found.'); return null; }
+  if (typeof showAwards !== 'boolean') { bad(res, 400, 'Show awards must be true or false.'); return null; }
+  if ((crew.kind || 'crew') !== 'crew') {
+    bad(res, 400, 'Daily-awards settings are for regular crews — a Quick Pickle Sesh keeps its breakdown.');
+    return null;
+  }
+  const member = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, p.id);
+  return { crew, p, showAwards, member };
+}
+
+app.post('/api/crews/:id/awards-setting', (req, res) => {
+  const ctx = awardsSettingContext(req, res);
+  if (!ctx) return;
+  const { crew, p, showAwards, member } = ctx;
+  if (!member) return bad(res, 403, 'You are not a member of this crew.');
+  if (!crew.created_by || crew.created_by !== p.id) {
+    return bad(res, 403, 'Only the player who created this crew can change awards for the whole crew.');
+  }
+  db.prepare('UPDATE crews SET show_awards = ? WHERE id = ?').run(showAwards ? 1 : 0, crew.id);
+  res.json({ crewId: crew.id, showAwards, crews: playerCrews(p.id) });
+});
+
+app.post('/api/crews/:id/my-awards-setting', (req, res) => {
+  const ctx = awardsSettingContext(req, res);
+  if (!ctx) return;
+  const { crew, p, showAwards, member } = ctx;
+  if (!member) return bad(res, 403, 'You are not a member of this crew.');
+  db.prepare('UPDATE crew_members SET show_awards = ? WHERE crew_id = ? AND player_id = ?')
+    .run(showAwards ? 1 : 0, crew.id, p.id);
+  res.json({ crewId: crew.id, myShowAwards: showAwards, crews: playerCrews(p.id) });
 });
 
 /* End a Quick Pickle Sesh (its creator only). The sesh's games and awards
@@ -780,6 +832,14 @@ app.post('/api/crews/join', (req, res) => {
 app.get('/api/crews/:id', (req, res) => {
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
   if (!crew) return bad(res, 404, 'Crew not found.');
+  // Optional viewer context for that member's own display preference. A
+  // missing/non-member viewer simply gets null; no other member's setting
+  // is included in the roster or anywhere else in this response.
+  const viewerId = Number(req.query.playerId);
+  const viewerMember = Number.isInteger(viewerId) && viewerId > 0
+    ? db.prepare('SELECT show_awards FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, viewerId)
+    : null;
+  const myShowAwards = viewerMember ? viewerMember.show_awards !== 0 : null;
   const todayPrefix = new Date().toISOString().slice(0, 10);
   const checkedIn = new Set(
     db.prepare('SELECT player_id FROM checkins WHERE crew_id = ? AND substr(created_at,1,10) = ?').all(crew.id, todayPrefix).map(r => r.player_id)
@@ -1002,7 +1062,7 @@ app.get('/api/crews/:id', (req, res) => {
     };
   }
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null }, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, showAwards: crew.show_awards !== 0 }, myShowAwards, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
 });
 
 /* Add an EXISTING player (found via the name search) to a crew. The adder
