@@ -24,6 +24,9 @@ body {
 }
 .brand { font-size: 30px; font-weight: 800; letter-spacing: 1px; }
 .brand span { color: var(--accent); }
+.brand-badge { width: 36px; height: 36px; border-radius: 50%; vertical-align: -10px; }
+.onboard-badge { text-align: center; margin: 2px 0 10px; }
+.onboard-badge img { width: 96px; height: 96px; border-radius: 50%; }
 .tagline { color: #bcd8c6; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; }
 main { max-width: 560px; margin: 0 auto; padding: 10px 12px; }
 .view.hidden, .hidden { display: none !important; }

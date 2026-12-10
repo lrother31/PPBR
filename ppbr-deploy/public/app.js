@@ -884,6 +884,16 @@ async function drawAwardImage(d) {
     await drawAvatar(losers[1], S / 2 + 128, 726, 96);
     nameLine(losers, 872, 50);
   }
+  /* The PPI badge rides in the bottom-right corner of every shared award
+     card — the brand travels with the brag (Larry, Dec 9, 2026). */
+  const badgeImg = await loadShareImg('/icon-512.png');
+  if (badgeImg) {
+    const bs = 126;
+    x.save();
+    x.beginPath(); x.arc(968, 950, 58, 0, Math.PI * 2); x.clip();
+    x.drawImage(badgeImg, 968 - bs / 2, 950 - bs / 2, bs, bs);
+    x.restore();
+  }
   x.fillStyle = 'rgba(255,255,255,.78)';
   x.font = '600 34px system-ui, -apple-system, sans-serif';
   x.fillText('PPI — Pickup Pickleball Index • ppbr.onrender.com', S / 2, 998);
