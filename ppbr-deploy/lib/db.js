@@ -98,6 +98,24 @@ CREATE TABLE IF NOT EXISTS checkins (
   venue      TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Homepage announcement (Larry, Dec 9, 2026): the latest row is the one
+-- showing; posting a new one replaces it and re-shows for everyone.
+CREATE TABLE IF NOT EXISTS announcements (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  text       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- Feedback sent from the announcement banner's form; read by Larry only
+-- (phone-gated admin endpoint).
+CREATE TABLE IF NOT EXISTS feedback (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  player_id  INTEGER REFERENCES players(id),
+  name       TEXT,
+  message    TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 `);
 
 // --- Migration: players.removed_at (self-removal tombstone) for DBs created earlier. ---
