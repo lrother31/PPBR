@@ -274,19 +274,35 @@ app.get('/api/players/search', (req, res) => {
   if (!meP || meP.removed_at) return bad(res, 404, 'Player not found.');
   const q = String(req.query.q || '').trim().toLowerCase();
   if (q.length < 1) return res.json({ results: [] });
-  const rows = db.prepare(`
-    SELECT DISTINCT p.* FROM players p
-    JOIN crew_members m ON m.player_id = p.id
-    WHERE m.crew_id IN (SELECT crew_id FROM crew_members WHERE player_id = ?)
-      AND p.removed_at IS NULL
-    ORDER BY p.name ASC`).all(meP.id);
+  // Global search (fixed Dec 9, 2026, Larry): the crew Quick Add picker
+  // used to search ONLY players who already shared a crew with the
+  // searcher, so someone who signed up through the general /join link
+  // (card, no crew yet) could never be found or added to a crew. Now
+  // every active cardholder is findable; players from your own crews
+  // just rank first. Crew names ride along so the searcher can confirm
+  // they found the right person (or see "no crew yet").
+  const rows = db.prepare('SELECT * FROM players WHERE removed_at IS NULL ORDER BY name ASC').all();
+  const mateIds = new Set(db.prepare(
+    'SELECT DISTINCT player_id FROM crew_members WHERE crew_id IN (SELECT crew_id FROM crew_members WHERE player_id = ?)'
+  ).all(meP.id).map(r => r.player_id));
   const starts = [], contains = [];
   for (const p of rows) {
     const name = p.name.toLowerCase();
     if (name.startsWith(q) || name.split(/\s+/).some(w => w.startsWith(q))) starts.push(p);
     else if (name.includes(q)) contains.push(p);
   }
-  res.json({ results: [...starts, ...contains].slice(0, 8).map(publicPlayer) });
+  const matesFirst = (a, b) => (mateIds.has(b.id) ? 1 : 0) - (mateIds.has(a.id) ? 1 : 0);
+  const picked = [...starts.sort(matesFirst), ...contains.sort(matesFirst)].slice(0, 10);
+  const crewMap = new Map();
+  if (picked.length) {
+    const ids = picked.map(p => p.id);
+    const links = db.prepare(`SELECT m.player_id AS pid, c.name FROM crew_members m JOIN crews c ON c.id = m.crew_id WHERE m.player_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.id`).all(...ids);
+    for (const l of links) {
+      if (!crewMap.has(l.pid)) crewMap.set(l.pid, []);
+      crewMap.get(l.pid).push(l.name);
+    }
+  }
+  res.json({ results: picked.map(p => ({ ...publicPlayer(p), crews: crewMap.get(p.id) || [] })) });
 });
 
 app.get('/api/players/:id', (req, res) => {
