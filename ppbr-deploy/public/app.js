@@ -2027,10 +2027,15 @@ function wireEvents() {
     }
     $('announce-card').classList.add('hidden');
   });
-  $('btn-feedback-open').addEventListener('click', () => {
+  // One feedback form, two doors: the rotating banner button and the
+  // permanent link on the player card (Larry, Dec 10, 2026). Dismissing
+  // the banner only hides the banner — the card link is always there.
+  const openFeedback = () => {
     $('feedback-modal').classList.add('hidden');
     switchView('feedback');
-  });
+  };
+  $('btn-feedback-open').addEventListener('click', openFeedback);
+  $('btn-feedback-card').addEventListener('click', openFeedback);
   $('btn-feedback-back').addEventListener('click', () => switchView('home'));
   $('btn-feedback-done').addEventListener('click', () => {
     $('feedback-modal').classList.add('hidden');
