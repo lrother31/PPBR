@@ -240,9 +240,8 @@ function renderHome() {
     $('stat-record').textContent = s.games ? `${s.wins}–${s.losses}` : '—';
     $('stat-winpct').textContent = s.games ? s.winPct.toFixed(3).replace(/^0(?=\.)/, '') : '—';
     $('stat-streak').textContent = s.streak ? `${s.streak.type}${s.streak.count}` : '—';
-    $('stat-diff').textContent = s.games ? `${s.pointDiff > 0 ? '+' : ''}${s.pointDiff}` : '—';
-    $('stat-pf').textContent = s.games ? s.pointsFor : '—';
-    $('stat-pa').textContent = s.games ? s.pointsAgainst : '—';
+    $('stat-diff').textContent = s.games ? `${s.avgPointDiff > 0 ? '+' : ''}${s.avgPointDiff.toFixed(1)}` : '—';
+    $('stat-dogs').textContent = s.games ? s.underdogWins : '—';
     $('stat-pickles').textContent = s.games ? `${s.picklesDealt}–${s.picklesEaten}` : '—';
     const bp = s.bestPartner;
     if (bp && bp.wins > 0) {
@@ -1083,9 +1082,8 @@ function renderPlayerView(p, games, crews) {
     $('pv-stat-record').textContent = s.games ? `${s.wins}–${s.losses}` : '—';
     $('pv-stat-winpct').textContent = s.games ? s.winPct.toFixed(3).replace(/^0(?=\.)/, '') : '—';
     $('pv-stat-streak').textContent = s.streak ? `${s.streak.type}${s.streak.count}` : '—';
-    $('pv-stat-diff').textContent = s.games ? `${s.pointDiff > 0 ? '+' : ''}${s.pointDiff}` : '—';
-    $('pv-stat-pf').textContent = s.games ? s.pointsFor : '—';
-    $('pv-stat-pa').textContent = s.games ? s.pointsAgainst : '—';
+    $('pv-stat-diff').textContent = s.games ? `${s.avgPointDiff > 0 ? '+' : ''}${s.avgPointDiff.toFixed(1)}` : '—';
+    $('pv-stat-dogs').textContent = s.games ? s.underdogWins : '—';
     $('pv-stat-pickles').textContent = s.games ? `${s.picklesDealt}–${s.picklesEaten}` : '—';
     const bp = s.bestPartner;
     if (bp && bp.wins > 0) {
