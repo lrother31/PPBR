@@ -34,7 +34,7 @@ body {
 .onboard-badge img { width: 96px; height: 96px; border-radius: 50%; }
 .tagline { color: #bcd8c6; font-size: 14.5px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; }
 .card-seal { text-align: right; margin-top: 12px; }
-.card-seal img { width: 46px; height: 46px; border-radius: 50%; }
+.card-seal img { width: 43px; height: 43px; border-radius: 50%; }
 .app-footer { text-align: center; padding: 26px 12px 30px; }
 .app-footer img { width: 56px; height: 56px; border-radius: 50%; }
 .app-footer-name { margin-top: 8px; font-weight: 800; letter-spacing: .08em; color: #e8f2ec; }
@@ -295,3 +295,46 @@ button, .tile { touch-action: manipulation; }
 .modal-card { background: #fff; border-radius: 14px; padding: 20px; max-width: 420px; width: 100%; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
 .modal-card h2 { margin-top: 0; }
 .modal-card .btn { display: block; width: 100%; margin-top: 10px; }
+
+/* Guided Add to Home Screen walkthrough (Larry, Dec 10, 2026) */
+.install-card { position: relative; max-height: 92vh; overflow: auto; }
+.install-card h2 { font-size: 23px; line-height: 1.2; padding-right: 38px; }
+.install-x {
+  position: absolute; top: 10px; right: 10px; width: 40px; height: 40px;
+  border: none; border-radius: 50%; background: #f2f7f3; color: var(--ink);
+  font-size: 26px; line-height: 1; cursor: pointer;
+}
+.install-intro { font-size: 17px; line-height: 1.45; color: var(--muted); margin: 6px 0 13px; }
+.install-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.install-step {
+  display: flex; align-items: center; gap: 12px;
+  background: #f2f7f3; border-radius: 14px; padding: 12px;
+}
+.install-num {
+  flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--green-dark); color: #fff; font-weight: 800; font-size: 16px;
+  display: flex; align-items: center; justify-content: center;
+}
+.install-icons { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.install-icon {
+  width: 43px; height: 43px; border-radius: 12px; background: #fff;
+  border: 1.5px solid #cfe0d4; color: #14703d;
+  display: flex; align-items: center; justify-content: center;
+}
+.install-icon svg { width: 28px; height: 28px; fill: currentColor; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.install-icon svg path, .install-icon svg rect { fill: none; }
+.install-add-pill { font-size: 16px; font-weight: 800; color: #14703d; }
+.install-step-text { font-size: 16.5px; line-height: 1.4; font-weight: 600; min-width: 0; }
+.install-mock-row {
+  display: flex; align-items: center; gap: 9px; margin-top: 10px;
+  background: #fff; border: 1.5px solid #d8e2da; border-radius: 10px;
+  padding: 9px 11px; font-size: 15.5px; font-weight: 700; color: var(--ink);
+}
+.install-mock-icon { width: 22px; height: 22px; color: #14703d; display: inline-flex; }
+.install-mock-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.install-trouble {
+  font-size: 15.5px; line-height: 1.45; color: var(--muted);
+  background: #fffdf2; border: 1.5px solid #eee3ae; border-radius: 12px;
+  padding: 12px 14px; margin: 14px 0 0;
+}
+.install-copy-status { min-height: 22px; font-size: 15px; font-weight: 700; color: var(--green-dark); margin: 8px 0 12px; overflow-wrap: anywhere; }

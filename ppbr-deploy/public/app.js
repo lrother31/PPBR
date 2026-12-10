@@ -43,6 +43,145 @@ function updateInstallBtn() {
   if (b) b.classList.toggle('hidden', isStandalone());
 }
 
+/* iOS has no install prompt a website can trigger, and Safari's toolbar
+   keeps moving (older iPhones, top/bottom tabs, newer "..." menu), so the
+   home-card button opens a visual walkthrough tailored to the browser.
+   Android's real beforeinstallprompt above always wins when available. */
+function detectInstallContext(ua = navigator.userAgent, maxTouchPoints = navigator.maxTouchPoints || 0) {
+  const s = String(ua || '');
+  const isiOS = /iPhone|iPad|iPod/i.test(s) || (/Macintosh/i.test(s) && maxTouchPoints > 1);
+  const versionMatch = s.match(/(?:CPU (?:iPhone )?OS|iPhone OS|OS) (\d+)[_.]/i) || s.match(/Version\/(\d+)/i);
+  const iosVersion = isiOS && versionMatch ? Number(versionMatch[1]) : null;
+  if (!isiOS) return { platform: /Android/i.test(s) ? 'android' : 'other', browser: 'other', iosVersion: null };
+
+  const known = [
+    ['chrome', /CriOS/i], ['firefox', /FxiOS/i], ['edge', /EdgiOS/i],
+    ['opera', /OPiOS|OPT\//i], ['duckduckgo', /DuckDuckGo/i],
+    ['brave', /Brave/i], ['yandex', /YaBrowser/i],
+  ].find(([, re]) => re.test(s));
+  const inAppToken = /\b(FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|WhatsApp|Snapchat|TikTok|musical_ly|Twitter|GSA)\b|Line\//i.test(s);
+  if (inAppToken) return { platform: 'ios', browser: 'inapp', iosVersion };
+  if (known) return { platform: 'ios', browser: known[0], iosVersion };
+  // A real Safari UA carries both Version/ and Safari/. A bare WKWebView
+  // inside another app usually drops one or both.
+  if (!/Safari\//i.test(s) || !/Version\//i.test(s)) return { platform: 'ios', browser: 'inapp', iosVersion };
+  return { platform: 'ios', browser: 'safari', iosVersion };
+}
+
+const INSTALL_ICONS = {
+  share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5M6 10H4v11h16V10h-2"/></svg>',
+  more: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  compass: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>',
+  add: '<span class="install-add-pill">Add</span>',
+};
+
+function installWalkthroughFor(ctx) {
+  if (ctx.platform === 'ios' && ctx.browser === 'inapp') {
+    return {
+      intro: 'First, open PPI in Safari. This app\'s built-in browser may not let you add it to your home screen.',
+      copy: true,
+      steps: [
+        { icons: ['copy'], text: 'Copy the link.' },
+        { icons: ['compass'], text: 'Open Safari and paste it in the address bar.' },
+        { icons: ['plus'], text: 'Then tap the home-screen button on your PPI card again.' },
+      ],
+      trouble: '',
+    };
+  }
+  if (ctx.platform === 'ios') {
+    let first;
+    let icons = ['share', 'more'];
+    if (ctx.browser === 'chrome') {
+      first = 'Tap Share on the right side of the address bar — the square with an arrow pointing up.';
+      icons = ['share'];
+    } else if (ctx.browser !== 'safari') {
+      first = 'Tap Share — the square with an arrow pointing up. Don\'t see it? Open your browser\'s menu and look for Share.';
+      icons = ['share', 'menu'];
+    } else if (ctx.iosVersion >= 26) {
+      first = 'Tap the three dots next to the address bar, then tap Share — the square with an arrow pointing up. See Share already? Just tap it.';
+      icons = ['more', 'share'];
+    } else {
+      first = 'Tap Share — the square with an arrow pointing up. Don\'t see it? Tap the three dots next to the address bar, then tap Share.';
+    }
+    return {
+      intro: 'Apple makes us do this the old-fashioned way, but it takes about 10 seconds.',
+      copy: false,
+      steps: [
+        { icons, text: first },
+        { icons: ['plus'], text: 'Scroll down and tap Add to Home Screen.', mockRow: 'Add to Home Screen' },
+        { icons: ['add'], text: 'Tap Add. If your iPhone shows Open as Web App, leave it on.' },
+      ],
+      trouble: 'Don\'t see Add to Home Screen? Scroll to the very bottom, tap Edit Actions, and add it.',
+    };
+  }
+  return {
+    intro: 'It takes about 10 seconds.',
+    copy: false,
+    steps: [
+      { icons: ['menu'], text: 'Tap your browser\'s menu.' },
+      { icons: ['plus'], text: 'Tap Add to Home screen or Install app.' },
+      { icons: ['add'], text: 'Tap Add or Install.' },
+    ],
+    trouble: '',
+  };
+}
+
+function openInstallWalkthrough(ctx = detectInstallContext()) {
+  const guide = installWalkthroughFor(ctx);
+  $('install-intro').textContent = guide.intro;
+  $('install-copy-wrap').classList.toggle('hidden', !guide.copy);
+  $('install-copy-status').textContent = '';
+  const list = $('install-steps');
+  list.textContent = '';
+  guide.steps.forEach((step, i) => {
+    const li = document.createElement('li');
+    li.className = 'install-step';
+    const num = document.createElement('span');
+    num.className = 'install-num'; num.textContent = String(i + 1);
+    const icons = document.createElement('span');
+    icons.className = 'install-icons';
+    icons.innerHTML = step.icons.map(n => `<span class="install-icon">${INSTALL_ICONS[n]}</span>`).join('');
+    const body = document.createElement('span');
+    body.className = 'install-step-text'; body.textContent = step.text;
+    if (step.mockRow) {
+      const row = document.createElement('span');
+      row.className = 'install-mock-row';
+      row.innerHTML = `<span class="install-mock-icon">${INSTALL_ICONS.plus}</span>`;
+      row.append(document.createTextNode(step.mockRow));
+      body.append(row);
+    }
+    li.append(num, icons, body);
+    list.append(li);
+  });
+  const trouble = $('install-trouble');
+  trouble.textContent = guide.trouble;
+  trouble.classList.toggle('hidden', !guide.trouble);
+  $('install-modal').classList.remove('hidden');
+  $('btn-install-done').focus();
+}
+function closeInstallWalkthrough() { $('install-modal').classList.add('hidden'); }
+
+async function copyPpiLink() {
+  const url = `${location.origin}/`;
+  const status = $('install-copy-status');
+  try {
+    await navigator.clipboard.writeText(url);
+    status.textContent = 'Link copied. Now open Safari.';
+    return;
+  } catch { /* older / in-app browsers: fall through to the textarea trick */ }
+  const ta = document.createElement('textarea');
+  ta.value = url; ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.append(ta); ta.select(); ta.setSelectionRange(0, url.length);
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch {}
+  ta.remove();
+  status.textContent = copied ? 'Link copied. Now open Safari.' : `Copy this link: ${url}`;
+}
+
 const DISCLAIMER_SHORT = 'PPI is the rating system built for pickup pickleball — games logged here never affect any other rating.';
 
 async function api(path, opts = {}) {
@@ -1761,7 +1900,6 @@ function wireEvents() {
 
   updateInstallBtn();
   $('btn-install').addEventListener('click', async () => {
-    const help = $('install-help');
     if (deferredInstall) {
       deferredInstall.prompt();
       const choice = await deferredInstall.userChoice.catch(() => ({ outcome: 'dismissed' }));
@@ -1769,11 +1907,16 @@ function wireEvents() {
       if (choice.outcome === 'accepted') { toast('PPI is on your home screen.'); updateInstallBtn(); }
       return;
     }
-    const isiOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    help.textContent = isiOS
-      ? 'On iPhone: tap the Share button (the square with an arrow pointing up) at the bottom of Safari, scroll down, and tap "Add to Home Screen." PPI gets its own icon, just like an app.'
-      : 'Open your browser\'s menu and tap "Add to Home screen" (or "Install app"). PPI gets its own icon, just like an app.';
-    help.classList.remove('hidden');
+    openInstallWalkthrough();
+  });
+  $('btn-install-done').addEventListener('click', closeInstallWalkthrough);
+  $('btn-install-x').addEventListener('click', closeInstallWalkthrough);
+  $('btn-copy-ppi-link').addEventListener('click', copyPpiLink);
+  $('install-modal').addEventListener('click', (e) => {
+    if (e.target === $('install-modal')) closeInstallWalkthrough();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('install-modal').classList.contains('hidden')) closeInstallWalkthrough();
   });
 
   $('btn-back-crew').addEventListener('click', () => switchView(playerBackView));

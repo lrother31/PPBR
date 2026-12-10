@@ -138,7 +138,6 @@
       <div class="row gap">
         <button id="btn-install" class="btn">📲 Quick link to your phone's home screen</button>
       </div>
-      <p id="install-help" class="muted small hidden"></p>
     </div>
 
     <div class="card">
@@ -624,6 +623,21 @@
     <p id="duplicate-game-detail" class="muted small"></p>
     <button id="duplicate-game-yes" class="btn primary">Yes, log it</button>
     <button id="duplicate-game-cancel" class="btn">Cancel</button>
+  </div>
+</div>
+
+<div id="install-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="install-title">
+  <div class="modal-card install-card">
+    <button id="btn-install-x" class="install-x" type="button" aria-label="Close home screen instructions">×</button>
+    <h2 id="install-title">Put PPI on your home screen</h2>
+    <p id="install-intro" class="install-intro"></p>
+    <div id="install-copy-wrap" class="hidden">
+      <button id="btn-copy-ppi-link" class="btn primary" type="button">Copy PPI link</button>
+      <p id="install-copy-status" class="install-copy-status" aria-live="polite"></p>
+    </div>
+    <ol id="install-steps" class="install-steps"></ol>
+    <p id="install-trouble" class="install-trouble hidden"></p>
+    <button id="btn-install-done" class="btn primary" type="button">Got it</button>
   </div>
 </div>
 
