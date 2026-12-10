@@ -1279,7 +1279,7 @@ function renderMemberSearch() {
       ${avatarHtml(p)}
       <div class="roster-info">
         <div class="roster-name">${p.name}${p.id === me.id ? ' (you)' : ''}</div>
-        <div class="muted small">PPI ${fmt(p.ppbr)} • Rating ${fmt(p.officialDupr)}</div>
+        <div class="muted small">PPI ${fmt(p.ppbr)} • ${p.crews && p.crews.length ? p.crews.join(', ') : 'no crew yet'}</div>
       </div>
       ${already ? '<div class="ms-in">In this crew \u2713</div>' : `<button class="btn ms-add">Add</button>`}`;
     if (!already) {
@@ -1306,7 +1306,7 @@ async function runMemberSearch() {
     const data = await api(`/api/players/search?by=${me.id}&q=${encodeURIComponent(q)}`);
     msResults = data.results || [];
     renderMemberSearch();
-    msg.textContent = msResults.length ? '' : 'No one in your crews matches that name \u2014 they need their own PPI card first (send them the invite link).';
+    msg.textContent = msResults.length ? '' : 'No PPI player matches that name \u2014 if they don\'t have a card yet, send them the invite link below and they\'ll show up here as soon as they sign up.';
   } catch (e) { msg.textContent = e.message; }
 }
 
