@@ -1848,15 +1848,6 @@ function sessDayLine(s) {
   return `See you ${weekday} ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}.`;
 }
 function sessTitle(s) { return (s.title && s.title.trim()) || 'Pickup sesh'; }
-function suggestedText(s) {
-  const n = (v) => Number(v).toFixed(2).replace(/0$/, '');
-  const hasMin = s.suggestedMin !== null && s.suggestedMin !== undefined;
-  const hasMax = s.suggestedMax !== null && s.suggestedMax !== undefined;
-  if (hasMin && hasMax) return `${n(s.suggestedMin)}–${n(s.suggestedMax)}`;
-  if (hasMin) return `${n(s.suggestedMin)}+`;
-  if (hasMax) return `Up to ${n(s.suggestedMax)}`;
-  return null;
-}
 function sessAvatarHtml(p, isYou) {
   if (p.photo) return `<img class="sess-avatar" src="${esc(p.photo)}" alt="">`;
   const alt = isYou ? ' you' : (p.id % 5 ? ` alt${p.id % 5}` : '');
@@ -1927,9 +1918,6 @@ async function createSession() {
   const date = $('plan-date').value, start = $('plan-start').value, end = $('plan-end').value;
   const location = $('plan-location').value.trim();
   const spots = Number($('plan-spots').value);
-  const minRaw = $('plan-min').value, maxRaw = $('plan-max').value;
-  const suggestedMin = minRaw === '' ? null : Number(minRaw);
-  const suggestedMax = maxRaw === '' ? null : Number(maxRaw);
   if (!date || !start || !end) return fail('Pick a date and a start and end time.');
   if (!location) return fail('Where are you playing? Add a location.');
   // Date + time are the creator's local wall clock; this converts to UTC.
@@ -1939,15 +1927,6 @@ async function createSession() {
   if (endsAt <= startsAt) return fail('The end time needs to be after the start time.');
   if (startsAt.getTime() <= Date.now()) return fail('That start time has already passed — pick a time in the future.');
   if (!Number.isInteger(spots) || spots < 2 || spots > 64) return fail('Spots needs to be a whole number from 2 to 64.');
-  if ((suggestedMin === null) !== (suggestedMax === null)) {
-    return fail('Give both a low and a high suggested PPI, or leave both blank.');
-  }
-  for (const v of [suggestedMin, suggestedMax]) {
-    if (v !== null && (isNaN(v) || v < 1 || v > 8.5)) return fail('Suggested PPI needs to be between 1.0 and 8.5 — or leave it blank.');
-  }
-  if (suggestedMin !== null && suggestedMax !== null && suggestedMin > suggestedMax) {
-    return fail('The suggested PPI low end is above the high end — swap them?');
-  }
   const btn = $('btn-create-session');
   btn.disabled = true;
   try {
@@ -1963,11 +1942,10 @@ async function createSession() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         spots,
         courtsReserved: $('plan-courts').value === 'yes',
-        suggestedMin, suggestedMax,
         crewId: $('plan-crew').value ? Number($('plan-crew').value) : null,
       },
     });
-    for (const id of ['plan-title', 'plan-date', 'plan-location', 'plan-note', 'plan-min', 'plan-max']) $(id).value = '';
+    for (const id of ['plan-title', 'plan-date', 'plan-location', 'plan-note']) $(id).value = '';
     $('plan-courts').value = 'no'; $('plan-crew').value = '';
     await loadMySessions(); renderUpcoming();
     toast('Sesh created — share the invite link!');
@@ -2041,7 +2019,6 @@ function renderSession() {
   const left = s.spotsLeft !== null && s.spotsLeft !== undefined ? s.spotsLeft : Math.max(0, s.spots - count);
   const cancelled = !!s.cancelledAt, started = !!s.startedCrewId;
   const past = new Date(s.endsAt).getTime() < Date.now();
-  const suggested = suggestedText(s);
   const pos = sessWaitlistPos(s);
   const amConfirmed = s.myStatus === 'confirmed' || !!s.isOrganizer;
   const openShown = Math.min(left, 16);
@@ -2068,7 +2045,6 @@ function renderSession() {
   const details = `
     <div class="sess-detail"><span class="label">Courts reserved</span>
       ${s.courtsReserved ? '<span class="sess-pill">Yes</span>' : '<span class="value">No</span>'}</div>
-    ${suggested ? `<div class="sess-detail"><span class="label">Suggested PPI</span><span class="value">${esc(suggested)}</span></div>` : ''}
     ${s.organizer ? `<div class="sess-detail"><span class="label">Organizer</span>
       <span class="sess-organizer">${sessAvatarHtml(s.organizer, !!(me && s.organizer.id === me.id))}
       <span><span class="value">${esc(s.organizer.name)}</span>${s.crew ? `<small>${esc(s.crew.name)}</small>` : ''}</span></span></div>` : ''}`;
@@ -2128,7 +2104,6 @@ function renderSession() {
         <div class="sess-section-head"><h2>Waitlist</h2><span>${waitlist.length} waiting</span></div>
         <div class="sess-roster">${waitlist.map((p, i) => sessTile(p, i + 1)).join('')}</div>` : ''}
       ${actions}
-      ${suggested && !cancelled ? '<p class="sess-fine">Suggested PPI is guidance only — whoever shows up plays.</p>' : ''}
     </div>`;
 
   $('session-wrap').querySelectorAll('[data-sess]').forEach(b =>

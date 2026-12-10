@@ -358,12 +358,34 @@ button, .tile { touch-action: manipulation; }
 
 /* Scheduled session sign-up (Larry's approved mockups, Dec 10, 2026) */
 .plan-teaser { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.plan-teaser > div { min-width: 0; }
 .plan-teaser .btn { flex: none; }
-.plan-time-row { display: flex; gap: 12px; }
-.plan-time-row label { flex: 1; min-width: 0; }
-#view-plan input[type="date"], #view-plan input[type="time"], #view-plan select, #view-plan textarea {
-  display: block; width: 100%; margin-top: 5px; padding: 12px; font: inherit;
-  font-size: 17px; border: 2px solid #cfdcd3; border-radius: 10px; background: #fbfdfb; color: var(--ink);
+.plan-time-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.plan-time-row label { min-width: 0; }
+/* iPhone Safari's native date/time/select controls carry their own
+   appearance, side margins and intrinsic minimum width, so on Larry's
+   phone (Dec 10, 2026) the boxes hung a little over the card padding and
+   the date/time values sat off-center, even though Chromium rendered
+   them flush. Strip the native chrome, zero the side margins, let every
+   box shrink to its column, and give them all one height so the paired
+   boxes line up exactly inside the card. Tapping still opens the native
+   pickers. */
+#view-plan input, #view-plan select, #view-plan textarea {
+  display: block; width: 100%; min-width: 0; max-width: 100%;
+  margin: 5px 0 0; padding: 12px; box-sizing: border-box;
+  -webkit-appearance: none; appearance: none;
+  font: inherit; font-size: 17px; font-weight: 400;
+  border: 2px solid #cfdcd3; border-radius: 10px; background: #fbfdfb; color: var(--ink);
+}
+#view-plan input, #view-plan select { height: 50px; }
+#view-plan textarea { resize: vertical; }
+#view-plan input[type="date"], #view-plan input[type="time"] { text-align: left; }
+#view-plan input[type="date"]::-webkit-date-and-time-value,
+#view-plan input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+#view-plan select {
+  padding-right: 36px; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%235c6f63' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 13px center;
 }
 #view-plan input:focus, #view-plan select:focus, #view-plan textarea:focus { outline: none; border-color: var(--green); }
 .upcoming-row {
@@ -372,8 +394,9 @@ button, .tile { touch-action: manipulation; }
   padding: 11px 12px; margin: 0 0 8px; cursor: pointer; font: inherit; color: var(--ink);
 }
 .upcoming-row:last-child { margin-bottom: 0; }
-.upcoming-title { font-weight: 800; }
-.upcoming-when { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+.upcoming-row > span:first-child { min-width: 0; }
+.upcoming-title { font-weight: 800; overflow-wrap: anywhere; }
+.upcoming-when { font-size: 13.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
 .upcoming-side { flex: none; text-align: right; }
 .upcoming-count { font-weight: 800; color: var(--green-dark); }
 .upcoming-status { font-size: 11.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-top: 2px; }
@@ -386,23 +409,24 @@ button, .tile { touch-action: manipulation; }
 .sess-where strong { color: var(--ink); }
 .sess-spots { margin-top: 16px; background: #f2f7f3; border: 1px solid #e2eae4; border-radius: 14px; padding: 12px 13px 13px; }
 .sess-spots-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.sess-spots-count { font-size: 20px; font-weight: 850; color: var(--green-dark); }
+.sess-spots-count { font-size: 20px; font-weight: 850; color: var(--green-dark); min-width: 0; }
 .sess-spots-note { font-size: 13px; font-weight: 700; color: var(--muted); text-align: right; }
 .sess-bar { height: 9px; background: #dce8df; border-radius: 999px; overflow: hidden; margin-top: 9px; }
 .sess-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--court), var(--green)); border-radius: 999px; }
 .sess-details { margin-top: 7px; }
 .sess-detail { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 1px; border-bottom: 1px solid #e2eae4; font-size: 14.5px; }
 .sess-detail:last-child { border-bottom: none; }
-.sess-detail .label { color: var(--muted); font-weight: 650; }
-.sess-detail .value { font-weight: 800; text-align: right; }
+.sess-detail .label { color: var(--muted); font-weight: 650; flex: none; }
+.sess-detail .value { font-weight: 800; text-align: right; min-width: 0; overflow-wrap: anywhere; }
 .sess-pill { display: inline-block; background: #e2f4e9; color: var(--green-dark); border-radius: 999px; padding: 3px 9px; font-size: 12.5px; font-weight: 850; }
 .sess-organizer { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sess-organizer > span { min-width: 0; }
 .sess-organizer small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 650; margin-top: 1px; }
 .sess-note { background: #f2f7f3; border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.45; margin-top: 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .sess-section-head { display: flex; align-items: baseline; justify-content: space-between; margin: 15px 0 9px; }
 .sess-section-head h2 { font-size: 17px; margin: 0; }
 .sess-section-head span { font-size: 12.5px; color: var(--muted); font-weight: 700; }
-.sess-roster { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sess-roster { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .sess-player { border: 1.5px solid #dbe5dd; border-radius: 13px; padding: 9px 3px 7px; text-align: center; min-width: 0; background: #fff; }
 .sess-player.you { border-color: var(--green); background: #eefaf2; box-shadow: 0 0 0 2px rgba(29,158,87,.16); }
 .sess-player.open { border-style: dashed; background: #fbfdfb; color: var(--muted); }
@@ -432,6 +456,7 @@ button, .tile { touch-action: manipulation; }
 .sess-confirm h1 { font-size: 25px; margin: 0; color: var(--green-dark); }
 .sess-confirm.wait h1 { color: #665400; }
 .sess-confirm.bad h1 { color: var(--red); }
+.sess-confirm > div { min-width: 0; }
 .sess-confirm p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; font-weight: 650; line-height: 1.4; }
 .sess-saved { display: flex; gap: 9px; align-items: flex-start; background: #fff8d9; border: 1px solid #f0df8d; border-radius: 12px; padding: 10px 12px; margin-top: 12px; font-size: 13px; line-height: 1.4; }
 .sess-saved b { color: #665400; }
