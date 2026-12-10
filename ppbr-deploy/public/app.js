@@ -31,6 +31,11 @@ let generalSignup = false;
 let playerBackView = 'crew';
 let dupPlayer = null;     // existing card offered by the duplicate-phone popup
 let pendingDuplicateGame = null; // exact score payload awaiting duplicate confirmation
+let mySessions = [];          // scheduled sessions I'm in / waitlisted for (Home "Upcoming")
+let currentSession = null;    // session currently open in the session view
+let sessionPollTimer = null;  // 10s live-spots poll, only while the session view is open
+let sessionBusy = false;      // a join/leave/cancel/start request is in flight
+let pendingSessionAction = null; // 'leave' | 'cancel' awaiting the confirm modal
 
 /* ---- Add to Home Screen (install) ---- */
 let deferredInstall = null;
@@ -285,6 +290,10 @@ function initials(name) {
   return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 }
 function fmt(n) { return Number(n).toFixed(2); }
+function esc(v) {
+  return String(v === null || v === undefined ? '' : v)
+    .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 function fmtDate(iso) {
   if (!iso) return '';
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -361,6 +370,10 @@ async function init() {
   const m = location.pathname.match(/^\/join\/(.+)$/);
   if (m) pendingJoinCode = decodeURIComponent(m[1]).trim().toUpperCase();
   generalSignup = location.pathname.replace(/\/+$/, '') === '/join';
+  // Scheduled-sesh invite link: /sesh/:token. Preview only — opening a
+  // link NEVER joins anyone; they tap "I'm in" themselves.
+  const sm = location.pathname.match(/^\/sesh\/([^/]+)\/?$/);
+  const sessionToken = sm ? decodeURIComponent(sm[1]).trim() : null;
 
   if (store.meId) {
     try {
@@ -370,7 +383,15 @@ async function init() {
   }
   if (me) {
     if (pendingJoinCode) { await joinCrew(pendingJoinCode, true); pendingJoinCode = null; }
-    await showApp();
+    await showApp({ skipPendingSession: true });
+    if (sessionToken) await openSession(sessionToken);
+  } else if (sessionToken) {
+    // No card on this phone: show the live preview first. Remember the
+    // token so creating / reclaiming a card brings them right back here
+    // (still without auto-joining).
+    localStorage.setItem('ppbr_pending_sesh', sessionToken);
+    $('tabbar').classList.add('hidden');
+    await openSession(sessionToken);
   } else {
     showOnboarding();
   }
@@ -378,7 +399,7 @@ async function init() {
 }
 
 function showOnboarding() {
-  $('view-onboard').classList.remove('hidden');
+  switchView('onboard');
   $('tabbar').classList.add('hidden');
   if (pendingJoinCode) {
     $('join-banner').classList.remove('hidden');
@@ -386,6 +407,16 @@ function showOnboarding() {
       `Create your player card below and you'll be added to the crew instantly — no approval needed. (${DISCLAIMER_SHORT})`;
     $('ob-code').value = pendingJoinCode;
     // Invite-link arrivals are new players: put "create a card" ahead of "Welcome back".
+    const createCard = $('ob-create').closest('.card');
+    const welcomeCard = document.querySelector('.card.welcome');
+    if (createCard && welcomeCard) welcomeCard.parentNode.insertBefore(createCard, welcomeCard);
+  } else if (localStorage.getItem('ppbr_pending_sesh')) {
+    // Came from a sesh invite and tapped "I'm in" without a card: create
+    // one (or get it back under Welcome back), then we return them to the
+    // sesh preview to tap "I'm in" for real — never auto-joined.
+    $('join-banner').classList.remove('hidden');
+    $('join-banner-text').textContent =
+      `You need a player card to grab a spot. Create one below — or open yours under Welcome back — and we'll bring you right back to the sesh. (${DISCLAIMER_SHORT})`;
     const createCard = $('ob-create').closest('.card');
     const welcomeCard = document.querySelector('.card.welcome');
     if (createCard && welcomeCard) welcomeCard.parentNode.insertBefore(createCard, welcomeCard);
@@ -402,10 +433,17 @@ function showOnboarding() {
   }
 }
 
-async function showApp() {
+async function showApp(opts = {}) {
   $('view-onboard').classList.add('hidden');
   $('tabbar').classList.remove('hidden');
   await refreshAll();
+  // Just created / reclaimed a card from a sesh invite? Back to that
+  // sesh's live preview (they still tap "I'm in" themselves).
+  const pending = opts.skipPendingSession ? null : localStorage.getItem('ppbr_pending_sesh');
+  if (pending) {
+    localStorage.removeItem('ppbr_pending_sesh');
+    if (await openSession(pending)) return;
+  }
   switchView('home');
 }
 
@@ -423,6 +461,7 @@ async function refreshAll() {
   myGames = g.games;
   const h = await api(`/api/players/${me.id}/history`);
   myHistory = h.history;
+  await loadMySessions(); // tolerates failure — Upcoming just stays hidden
   renderHome(); renderLog(); renderCrew();
   loadAnnouncement();
 }
@@ -484,7 +523,11 @@ async function sendFeedback() {
 /* ================= VIEWS ================= */
 
 function switchView(name) {
-  for (const v of ['home', 'log', 'crew', 'players', 'player', 'explainer', 'why', 'feedback']) {
+  if (name !== 'session') {
+    stopSessionPolling(); // live-spots polling runs only while a sesh is open
+    if (/^\/sesh\//.test(location.pathname)) history.replaceState(null, '', '/');
+  }
+  for (const v of ['onboard', 'home', 'log', 'crew', 'players', 'player', 'explainer', 'why', 'feedback', 'plan', 'session']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
   if (name === 'players') renderDirectory();
@@ -529,6 +572,7 @@ function renderHome() {
       $('stat-partner-row').classList.add('hidden');
     }
   }
+  renderUpcoming();
   renderGames();
   renderGraph();
 }
@@ -1739,6 +1783,432 @@ async function shareText(text, url) {
   } catch { toast('Copy this: ' + (url || text)); }
 }
 
+/* ================= SCHEDULED SESH SIGN-UP =================
+ * Plan a sesh, share /sesh/:token, first come first served with a
+ * waitlist. Spots are REAL-TIME: every open fetches fresh, the open
+ * session view polls every 10s and refreshes on focus/visibility, and
+ * polling stops the moment the view is left (see switchView). A poll
+ * never re-renders under an open modal or a request in flight, and an
+ * unchanged session isn't re-rendered at all. Opening an invite link
+ * is a preview only — nobody is ever auto-joined. */
+
+async function loadMySessions() {
+  if (!me) { mySessions = []; return; }
+  try {
+    const d = await api(`/api/players/${me.id}/sessions`);
+    mySessions = d.sessions || [];
+  } catch { /* keep whatever we had; Home must never break on this */ }
+}
+
+function sessTz(s) {
+  if (!s || !s.timezone) return undefined;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: s.timezone }); return s.timezone; }
+  catch { return undefined; }
+}
+function tzPart(date, tz, opts, type) {
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, ...opts })
+    .formatToParts(date).find(x => x.type === type);
+  return p ? p.value : '';
+}
+function dayKeyInTz(date, tz) {
+  const o = { year: 'numeric', month: '2-digit', day: '2-digit' };
+  return `${tzPart(date, tz, o, 'year')}-${tzPart(date, tz, o, 'month')}-${tzPart(date, tz, o, 'day')}`;
+}
+function sessDateLabel(date, tz) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'short', day: 'numeric' }).format(date);
+}
+function sessTimeParts(date, tz) {
+  const o = { hour: 'numeric', minute: '2-digit', hour12: true };
+  return { time: `${tzPart(date, tz, o, 'hour')}:${tzPart(date, tz, o, 'minute')}`, period: tzPart(date, tz, o, 'dayPeriod') };
+}
+/* "Thursday, Dec 17 · 5:00–7:00 AM" — always in the session's timezone. */
+function fmtSessionWhen(s) {
+  const tz = sessTz(s);
+  const a = new Date(s.startsAt), b = new Date(s.endsAt);
+  const ta = sessTimeParts(a, tz), tb = sessTimeParts(b, tz);
+  if (dayKeyInTz(a, tz) !== dayKeyInTz(b, tz)) {
+    return `${sessDateLabel(a, tz)} · ${ta.time} ${ta.period} – ${sessDateLabel(b, tz)} · ${tb.time} ${tb.period}`;
+  }
+  const range = ta.period === tb.period
+    ? `${ta.time}–${tb.time} ${tb.period}`
+    : `${ta.time} ${ta.period}–${tb.time} ${tb.period}`;
+  return `${sessDateLabel(a, tz)} · ${range}`;
+}
+function isSessionGameDay(s) {
+  const tz = sessTz(s);
+  const today = dayKeyInTz(new Date(), tz);
+  return today >= dayKeyInTz(new Date(s.startsAt), tz) && today <= dayKeyInTz(new Date(s.endsAt), tz);
+}
+function sessDayLine(s) {
+  const tz = sessTz(s);
+  const a = new Date(s.startsAt);
+  if (dayKeyInTz(new Date(), tz) === dayKeyInTz(a, tz)) return 'See you today.';
+  const weekday = tzPart(a, tz, { weekday: 'long' }, 'weekday');
+  const hour = Number(tzPart(a, tz, { hour: 'numeric', hourCycle: 'h23' }, 'hour'));
+  return `See you ${weekday} ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}.`;
+}
+function sessTitle(s) { return (s.title && s.title.trim()) || 'Pickup sesh'; }
+function suggestedText(s) {
+  const n = (v) => Number(v).toFixed(2).replace(/0$/, '');
+  const hasMin = s.suggestedMin !== null && s.suggestedMin !== undefined;
+  const hasMax = s.suggestedMax !== null && s.suggestedMax !== undefined;
+  if (hasMin && hasMax) return `${n(s.suggestedMin)}–${n(s.suggestedMax)}`;
+  if (hasMin) return `${n(s.suggestedMin)}+`;
+  if (hasMax) return `Up to ${n(s.suggestedMax)}`;
+  return null;
+}
+function sessAvatarHtml(p, isYou) {
+  if (p.photo) return `<img class="sess-avatar" src="${esc(p.photo)}" alt="">`;
+  const alt = isYou ? ' you' : (p.id % 5 ? ` alt${p.id % 5}` : '');
+  return `<div class="sess-avatar${alt}">${esc(initials(p.name || '?'))}</div>`;
+}
+function sessTile(p, waitlistPos) {
+  const isYou = !!(me && p.id === me.id);
+  const ppi = Number(p.ppbr).toFixed(3);
+  const sub = isYou
+    ? `<div class="sess-you-tag">You · ${ppi}</div>`
+    : `<div class="sess-ppi">${waitlistPos ? `#${waitlistPos} · ` : ''}${ppi}</div>`;
+  return `<div class="sess-player${isYou ? ' you' : ''}">${sessAvatarHtml(p, isYou)}
+    <div class="sess-pname">${esc(p.firstName || (p.name || '').split(' ')[0])}</div>${sub}</div>`;
+}
+function sessWaitlistPos(s) {
+  if (!me) return 0;
+  const i = (s.waitlist || []).findIndex(p => p.id === me.id);
+  return i < 0 ? 0 : i + 1;
+}
+
+/* ---- Home: Upcoming (only when there is something upcoming) ---- */
+function renderUpcoming() {
+  const card = $('upcoming-card');
+  if (!card) return;
+  card.classList.toggle('hidden', !mySessions.length);
+  if (!mySessions.length) { $('upcoming-list').innerHTML = ''; return; }
+  $('upcoming-list').innerHTML = mySessions.map(s => {
+    const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : (s.confirmed || []).length;
+    const status = s.cancelledAt ? 'Cancelled'
+      : s.startedCrewId ? 'Started'
+      : s.isOrganizer ? 'Organizer'
+      : s.myStatus === 'waitlisted' ? `Waitlist${sessWaitlistPos(s) ? ` #${sessWaitlistPos(s)}` : ''}`
+      : "You're in";
+    return `<button class="upcoming-row" type="button" data-sesh-token="${esc(s.token)}">
+      <span><span class="upcoming-title">${esc(sessTitle(s))}</span>
+      <span class="upcoming-when" style="display:block">${esc(fmtSessionWhen(s))}${s.location ? ` · ${esc(s.location)}` : ''}</span></span>
+      <span class="upcoming-side"><span class="upcoming-count">${count} of ${s.spots}</span>
+      <span class="upcoming-status" style="display:block">${esc(status)}</span></span></button>`;
+  }).join('');
+  $('upcoming-list').querySelectorAll('[data-sesh-token]').forEach(b =>
+    b.addEventListener('click', () => openSession(b.dataset.seshToken)));
+}
+
+/* ---- Plan a sesh ---- */
+function openPlan() {
+  const crewSel = $('plan-crew');
+  const keep = crewSel.value;
+  crewSel.innerHTML = '<option value="">No crew — just a sesh</option>' +
+    myCrews.filter(c => c.kind !== 'sesh')
+      .map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  if (keep) crewSel.value = keep;
+  if (!$('plan-date').value) {
+    const d = new Date(); d.setDate(d.getDate() + 1); // tomorrow, local time
+    const pad = (n) => String(n).padStart(2, '0');
+    $('plan-date').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    $('plan-start').value = '05:00';
+    $('plan-end').value = '07:00';
+    $('plan-spots').value = '8';
+  }
+  $('plan-error').classList.add('hidden');
+  switchView('plan');
+}
+
+async function createSession() {
+  const err = $('plan-error');
+  const fail = (msg) => { err.textContent = msg; err.classList.remove('hidden'); };
+  err.classList.add('hidden');
+  const date = $('plan-date').value, start = $('plan-start').value, end = $('plan-end').value;
+  const location = $('plan-location').value.trim();
+  const spots = Number($('plan-spots').value);
+  const minRaw = $('plan-min').value, maxRaw = $('plan-max').value;
+  const suggestedMin = minRaw === '' ? null : Number(minRaw);
+  const suggestedMax = maxRaw === '' ? null : Number(maxRaw);
+  if (!date || !start || !end) return fail('Pick a date and a start and end time.');
+  if (!location) return fail('Where are you playing? Add a location.');
+  // Date + time are the creator's local wall clock; this converts to UTC.
+  const startsAt = new Date(`${date}T${start}`);
+  const endsAt = new Date(`${date}T${end}`);
+  if (isNaN(startsAt) || isNaN(endsAt)) return fail('That date or time doesn\'t look right.');
+  if (endsAt <= startsAt) return fail('The end time needs to be after the start time.');
+  if (startsAt.getTime() <= Date.now()) return fail('That start time has already passed — pick a time in the future.');
+  if (!Number.isInteger(spots) || spots < 2 || spots > 64) return fail('Spots needs to be a whole number from 2 to 64.');
+  if ((suggestedMin === null) !== (suggestedMax === null)) {
+    return fail('Give both a low and a high suggested PPI, or leave both blank.');
+  }
+  for (const v of [suggestedMin, suggestedMax]) {
+    if (v !== null && (isNaN(v) || v < 1 || v > 8.5)) return fail('Suggested PPI needs to be between 1.0 and 8.5 — or leave it blank.');
+  }
+  if (suggestedMin !== null && suggestedMax !== null && suggestedMin > suggestedMax) {
+    return fail('The suggested PPI low end is above the high end — swap them?');
+  }
+  const btn = $('btn-create-session');
+  btn.disabled = true;
+  try {
+    const d = await api('/api/sessions', {
+      method: 'POST',
+      body: {
+        playerId: me.id,
+        title: $('plan-title').value.trim(),
+        location,
+        note: $('plan-note').value.trim(),
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        spots,
+        courtsReserved: $('plan-courts').value === 'yes',
+        suggestedMin, suggestedMax,
+        crewId: $('plan-crew').value ? Number($('plan-crew').value) : null,
+      },
+    });
+    for (const id of ['plan-title', 'plan-date', 'plan-location', 'plan-note', 'plan-min', 'plan-max']) $(id).value = '';
+    $('plan-courts').value = 'no'; $('plan-crew').value = '';
+    await loadMySessions(); renderUpcoming();
+    toast('Sesh created — share the invite link!');
+    displaySession(d.session);
+  } catch (e) { fail(e.message); }
+  finally { btn.disabled = false; }
+}
+
+/* ---- Live session view ---- */
+async function fetchSession(token) {
+  const d = await api(`/api/sessions/${encodeURIComponent(token)}${me ? `?playerId=${me.id}` : ''}`);
+  return d.session;
+}
+
+async function openSession(token) {
+  try {
+    displaySession(await fetchSession(token)); // always fresh, never a snapshot
+    return true;
+  } catch (e) {
+    currentSession = null;
+    stopSessionPolling();
+    $('session-wrap').innerHTML = `<div class="card sess-card">
+      <div class="sess-eyebrow">Sesh invite</div>
+      <div class="sess-title smaller">Couldn't find that sesh</div>
+      <p class="muted">${esc(e.message || 'The link may be old or mistyped.')}</p>
+      <button class="btn primary sess-btn" type="button" id="sess-error-home">${me ? 'Back to Home' : 'Go to PPI'}</button></div>`;
+    switchView('session');
+    $('sess-error-home').addEventListener('click', () => { if (me) switchView('home'); else showOnboarding(); });
+    return false;
+  }
+}
+
+function displaySession(s) {
+  currentSession = s;
+  const path = `/sesh/${encodeURIComponent(s.token)}`;
+  if (location.pathname !== path) history.pushState(null, '', path);
+  renderSession();
+  switchView('session');
+  startSessionPolling();
+}
+
+function startSessionPolling() {
+  stopSessionPolling();
+  sessionPollTimer = setInterval(refreshCurrentSession, 10000);
+}
+function stopSessionPolling() {
+  if (sessionPollTimer) { clearInterval(sessionPollTimer); sessionPollTimer = null; }
+}
+async function refreshCurrentSession() {
+  if (!currentSession || sessionBusy || document.hidden) return;
+  if ($('view-session').classList.contains('hidden')) return;
+  if (document.querySelector('.modal:not(.hidden)')) return; // never clobber a modal
+  const token = currentSession.token;
+  let fresh;
+  try { fresh = await fetchSession(token); } catch { return; } // keep showing the last good state
+  if (!currentSession || currentSession.token !== token || sessionBusy) return;
+  if ($('view-session').classList.contains('hidden') || document.querySelector('.modal:not(.hidden)')) return;
+  const sig = (x) => JSON.stringify(x) + '|' + isSessionGameDay(x);
+  if (sig(fresh) === sig(currentSession)) return;
+  currentSession = fresh;
+  renderSession();
+}
+window.addEventListener('focus', refreshCurrentSession);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCurrentSession(); });
+
+function renderSession() {
+  const s = currentSession;
+  if (!s) return;
+  const confirmed = s.confirmed || [], waitlist = s.waitlist || [];
+  const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : confirmed.length;
+  const left = s.spotsLeft !== null && s.spotsLeft !== undefined ? s.spotsLeft : Math.max(0, s.spots - count);
+  const cancelled = !!s.cancelledAt, started = !!s.startedCrewId;
+  const past = new Date(s.endsAt).getTime() < Date.now();
+  const suggested = suggestedText(s);
+  const pos = sessWaitlistPos(s);
+  const amConfirmed = s.myStatus === 'confirmed' || !!s.isOrganizer;
+  const openShown = Math.min(left, 16);
+
+  let banner = '', eyebrow = "You're invited";
+  if (cancelled) {
+    eyebrow = 'Sesh cancelled';
+    banner = `<div class="sess-confirm bad"><div class="sess-check">✕</div>
+      <div><h1>This sesh was cancelled</h1><p>The organizer called it off — no spots to grab here.</p></div></div>`;
+  } else if (started) {
+    eyebrow = 'Sesh started';
+    banner = `<div class="sess-confirm"><div class="sess-check">✓</div>
+      <div><h1>This sesh has started</h1><p>The courts are live — games count from here.</p></div></div>`;
+  } else if (amConfirmed) {
+    eyebrow = 'Upcoming sesh';
+    banner = `<div class="sess-confirm"><div class="sess-check">✓</div>
+      <div><h1>You're in!</h1><p>Your spot is saved. ${esc(sessDayLine(s))}</p></div></div>`;
+  } else if (s.myStatus === 'waitlisted') {
+    eyebrow = 'Upcoming sesh';
+    banner = `<div class="sess-confirm wait"><div class="sess-check">⏳</div>
+      <div><h1>You're on the waitlist</h1><p>${pos ? `#${pos} in line. ` : ''}Check back here if a spot opens — PPI can't text you yet, so this page is the latest.</p></div></div>`;
+  }
+
+  const details = `
+    <div class="sess-detail"><span class="label">Courts reserved</span>
+      ${s.courtsReserved ? '<span class="sess-pill">Yes</span>' : '<span class="value">No</span>'}</div>
+    ${suggested ? `<div class="sess-detail"><span class="label">Suggested PPI</span><span class="value">${esc(suggested)}</span></div>` : ''}
+    ${s.organizer ? `<div class="sess-detail"><span class="label">Organizer</span>
+      <span class="sess-organizer">${sessAvatarHtml(s.organizer, !!(me && s.organizer.id === me.id))}
+      <span><span class="value">${esc(s.organizer.name)}</span>${s.crew ? `<small>${esc(s.crew.name)}</small>` : ''}</span></span></div>` : ''}`;
+
+  let actions = '';
+  const shareLinks = `<div class="sess-linkrow">
+      <button type="button" data-sess="share">Share invite</button>
+      <button type="button" data-sess="copy">Copy link</button></div>`;
+  if (!cancelled && started) {
+    if (me && (s.isOrganizer || s.myStatus === 'confirmed')) {
+      actions = `<button class="btn primary sess-btn" type="button" data-sess="open">Open the sesh</button>`;
+    }
+  } else if (!cancelled && amConfirmed) {
+    if (isSessionGameDay(s)) {
+      actions += `<button class="btn primary sess-btn" type="button" data-sess="start">⚡ Start the sesh</button>`;
+    }
+    actions += `
+      <a class="btn ${isSessionGameDay(s) ? 'secondary' : 'primary'} sess-btn" href="/api/sessions/${encodeURIComponent(s.token)}/calendar">Add to calendar</a>
+      <button class="btn secondary sess-btn" type="button" data-sess="share">Share invite</button>
+      ${s.isOrganizer ? '<div class="sess-linkrow"><button type="button" data-sess="copy">Copy link</button></div>' : ''}
+      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>
+      ${s.isOrganizer
+        ? '<button class="sess-cant" type="button" data-sess="cancel">Cancel sesh</button>'
+        : '<button class="sess-cant" type="button" data-sess="leave">Can\'t make it</button>'}`;
+  } else if (!cancelled && s.myStatus === 'waitlisted') {
+    actions = `${shareLinks}
+      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>
+      <button class="sess-cant" type="button" data-sess="leave">Leave the waitlist</button>`;
+  } else if (!cancelled && past) {
+    actions = '<p class="sess-fine">This sesh has already passed.</p>';
+  } else if (!cancelled) {
+    actions = `<button class="btn primary sess-btn" type="button" data-sess="join">${left > 0 ? "I'm in" : 'Join waitlist'}</button>${shareLinks}`;
+  }
+
+  $('session-wrap').innerHTML = `
+    ${me ? '<button class="btn sess-back" type="button" data-sess="home">← Home</button>' : ''}
+    <div class="card sess-card">
+      ${banner}
+      <div class="sess-eyebrow">${esc(eyebrow)}</div>
+      <div class="sess-title${banner ? ' smaller' : ''}">${esc(sessTitle(s))}</div>
+      <div class="sess-when">${esc(fmtSessionWhen(s))}</div>
+      ${s.location ? `<div class="sess-where"><strong>${esc(s.location)}</strong></div>` : ''}
+      <div class="sess-spots">
+        <div class="sess-spots-top"><div class="sess-spots-count">${count} of ${s.spots} spots</div>
+        <div class="sess-spots-note">${cancelled ? 'Cancelled' : left > 0 ? `${left} spot${left === 1 ? '' : 's'} left` : `Full${waitlist.length ? ` · ${waitlist.length} waiting` : ''}`}</div></div>
+        <div class="sess-bar"><i style="width:${s.spots ? Math.min(100, count / s.spots * 100) : 0}%"></i></div>
+      </div>
+      <div class="sess-details">${details}</div>
+      ${s.note ? `<div class="sess-note">${esc(s.note)}</div>` : ''}
+      <div class="sess-section-head"><h2>Who's in</h2><span>${count} player${count === 1 ? '' : 's'}</span></div>
+      <div class="sess-roster">
+        ${confirmed.map(p => sessTile(p)).join('')}
+        ${cancelled ? '' : '<div class="sess-player open"><div class="sess-avatar empty">+</div><div class="sess-pname">Open</div><div class="sess-ppi">spot</div></div>'.repeat(openShown)}
+      </div>
+      ${!cancelled && left > openShown ? `<p class="sess-fine">…plus ${left - openShown} more open spots.</p>` : ''}
+      ${waitlist.length ? `
+        <div class="sess-section-head"><h2>Waitlist</h2><span>${waitlist.length} waiting</span></div>
+        <div class="sess-roster">${waitlist.map((p, i) => sessTile(p, i + 1)).join('')}</div>` : ''}
+      ${actions}
+      ${suggested && !cancelled ? '<p class="sess-fine">Suggested PPI is guidance only — whoever shows up plays.</p>' : ''}
+    </div>`;
+
+  $('session-wrap').querySelectorAll('[data-sess]').forEach(b =>
+    b.addEventListener('click', () => sessionButton(b.dataset.sess)));
+}
+
+function sessionButton(what) {
+  const s = currentSession;
+  if (!s) return;
+  if (what === 'home') { switchView('home'); return; }
+  if (what === 'share') {
+    shareText(`You're invited: ${sessTitle(s)} — ${fmtSessionWhen(s)}${s.location ? ` at ${s.location}` : ''}. Tap to see who's in and grab a spot:`,
+      `${location.origin}/sesh/${encodeURIComponent(s.token)}`);
+    return;
+  }
+  if (what === 'copy') {
+    const url = `${location.origin}/sesh/${encodeURIComponent(s.token)}`;
+    if (!navigator.clipboard) { toast(url); return; }
+    navigator.clipboard.writeText(url)
+      .then(() => toast('Invite link copied.'))
+      .catch(() => toast(url));
+    return;
+  }
+  if (what === 'join' && !me) {
+    // No card yet: remember the sesh, send them through create / Welcome
+    // back, and showApp brings them back to this preview afterwards.
+    localStorage.setItem('ppbr_pending_sesh', s.token);
+    showOnboarding();
+    return;
+  }
+  if (what === 'leave' || what === 'cancel') {
+    pendingSessionAction = what;
+    $('session-modal-title').textContent = what === 'cancel' ? 'Cancel this sesh?'
+      : s.myStatus === 'waitlisted' ? 'Leave the waitlist?' : "Can't make it?";
+    $('session-modal-text').textContent = what === 'cancel'
+      ? 'Are you sure you want to cancel this sesh? Everyone\'s spots will be released, and the invite link will show it as cancelled.'
+      : s.myStatus === 'waitlisted'
+        ? 'Are you sure? You\'ll lose your place in line.'
+        : 'Are you sure you can\'t make it? Your spot will open up for someone else.';
+    $('session-modal-yes').textContent = what === 'cancel' ? 'Yes, cancel the sesh' : 'Yes';
+    $('session-modal').classList.remove('hidden');
+    return;
+  }
+  if (what === 'open') { openStartedSesh(s.startedCrewId); return; }
+  sessionAction(what); // join | start
+}
+
+async function sessionAction(action) {
+  const s = currentSession;
+  if (!s || !me || sessionBusy) return;
+  sessionBusy = true;
+  try {
+    const d = await api(`/api/sessions/${encodeURIComponent(s.token)}/${action}`,
+      { method: 'POST', body: { playerId: me.id } });
+    if (d.crews) myCrews = d.crews;
+    currentSession = d.session || s;
+    sessionBusy = false;
+    await loadMySessions(); renderUpcoming();
+    if (action === 'start') {
+      toast('Sesh started — go log some games!');
+      await openStartedSesh(d.crewId || currentSession.startedCrewId);
+      return;
+    }
+    renderSession();
+    if (action === 'join') toast(currentSession.myStatus === 'waitlisted' ? "You're on the waitlist." : "You're in!");
+    if (action === 'cancel') toast('Sesh cancelled.');
+  } catch (e) {
+    sessionBusy = false;
+    toast(e.message);
+    refreshCurrentSession(); // e.g. the last spot just went — show the truth
+  }
+}
+
+async function openStartedSesh(crewId) {
+  if (!crewId) return;
+  await selectCrew(crewId); // refreshAll first, so the new sesh crew is in myCrews
+  if (!currentCrew() || currentCrew().id !== crewId) { toast('That sesh isn\'t on your crew list yet — try again in a second.'); return; }
+  switchView('crew');
+}
+
 /* ================= PHOTO EDITOR =================
  * Anti-distortion design (learned the hard way on iPhone):
  * - The photo is DOWNLOADED INTO A WORKING CANVAS capped at 1024px on its
@@ -1837,6 +2307,21 @@ async function peSave() {
 
 function wireEvents() {
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
+
+  // Scheduled sesh sign-up
+  $('btn-plan-sesh').addEventListener('click', openPlan);
+  $('btn-plan-back').addEventListener('click', () => switchView('home'));
+  $('btn-create-session').addEventListener('click', createSession);
+  $('session-modal-no').addEventListener('click', () => {
+    pendingSessionAction = null;
+    $('session-modal').classList.add('hidden');
+  });
+  $('session-modal-yes').addEventListener('click', () => {
+    const action = pendingSessionAction;
+    pendingSessionAction = null;
+    $('session-modal').classList.add('hidden');
+    if (action) sessionAction(action);
+  });
 
   // "Never had a rating?" guide (Larry, Dec 10, 2026): tapping a range
   // fills the sign-up rating with a starting number they can still edit.

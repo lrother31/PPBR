@@ -142,6 +142,19 @@
       </div>
     </div>
 
+    <div class="card hidden" id="upcoming-card">
+      <h2>📌 Upcoming</h2>
+      <div id="upcoming-list"></div>
+    </div>
+
+    <div class="card plan-teaser">
+      <div>
+        <h2 style="margin-bottom:2px">📅 Plan a sesh</h2>
+        <p class="muted small" style="margin:0">Set the time and courts, share one link, and watch the spots fill up.</p>
+      </div>
+      <button id="btn-plan-sesh" class="btn primary" type="button">Plan a sesh</button>
+    </div>
+
     <div class="card">
       <div class="card-head">
         <h2>My PPI over time</h2>
@@ -552,6 +565,65 @@
       <p id="dir-msg" class="muted small"></p>
     </div>
   </section>
+  <!-- ======================= PLAN A SESH (scheduled sign-up) ======================= -->
+  <section id="view-plan" class="view hidden">
+    <button id="btn-plan-back" class="btn" type="button">← Back to Home</button>
+    <div class="card" style="margin-top:10px">
+      <h1>📅 Plan a sesh</h1>
+      <p class="muted">Pick a time, share the invite link, and your crew grabs spots first come, first served. You're in automatically as the organizer.</p>
+      <label>Title <span class="hint">(optional)</span>
+        <input id="plan-title" type="text" placeholder="e.g. Thursday 5 AM" maxlength="60">
+      </label>
+      <label>Date
+        <input id="plan-date" type="date">
+      </label>
+      <div class="plan-time-row">
+        <label>Starts
+          <input id="plan-start" type="time">
+        </label>
+        <label>Ends
+          <input id="plan-end" type="time">
+        </label>
+      </div>
+      <label>Location
+        <input id="plan-location" type="text" placeholder="e.g. Life Time – Ocotillo" maxlength="80">
+      </label>
+      <div class="plan-time-row">
+        <label>Spots
+          <input id="plan-spots" type="number" min="2" max="64" step="1" inputmode="numeric" value="8">
+        </label>
+        <label>Courts reserved?
+          <select id="plan-courts">
+            <option value="no">No</option>
+            <option value="yes">Yes</option>
+          </select>
+        </label>
+      </div>
+      <label>Crew <span class="hint">(optional)</span>
+        <select id="plan-crew"></select>
+      </label>
+      <div class="plan-time-row">
+        <label>Suggested PPI — low <span class="hint">(optional)</span>
+          <input id="plan-min" type="number" min="1" max="8.5" step="0.1" inputmode="decimal" placeholder="e.g. 3.0">
+        </label>
+        <label>Suggested PPI — high <span class="hint">(optional)</span>
+          <input id="plan-max" type="number" min="1" max="8.5" step="0.1" inputmode="decimal" placeholder="e.g. 4.4">
+        </label>
+      </div>
+      <p class="muted small" style="margin-top:-4px">Suggested PPI is guidance only — whoever shows up plays.</p>
+      <label>Note <span class="hint">(optional)</span>
+        <textarea id="plan-note" rows="3" maxlength="280" placeholder="e.g. Courts 3 and 4. Bring balls!"></textarea>
+      </label>
+      <p id="plan-error" class="error hidden"></p>
+      <button id="btn-create-session" class="btn primary big" type="button">Create sesh &amp; get invite link</button>
+    </div>
+  </section>
+
+  <!-- ======================= SESSION INVITE / LIVE SIGN-UP ======================= -->
+  <section id="view-session" class="view hidden">
+    <div id="session-wrap"></div>
+  </section>
+
   <footer class="app-footer">
     <img src="/icon-512.png" alt="PPI badge">
     <div class="app-footer-name">PPI — Pickup Pickleball Index</div>
@@ -667,6 +739,15 @@
     </div>
     <p class="muted">Don’t overthink it — it’s not that big of a deal. After a handful of games, your rating will start to calibrate to your true pickup pickleball skill level.</p>
     <button id="btn-rating-guide-done" class="btn primary" type="button">Back to sign-up</button>
+  </div>
+</div>
+
+<div id="session-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="session-modal-title">
+  <div class="modal-card">
+    <h2 id="session-modal-title">Are you sure?</h2>
+    <p id="session-modal-text" class="muted"></p>
+    <button id="session-modal-yes" class="btn primary" type="button">Yes</button>
+    <button id="session-modal-no" class="btn" type="button">No</button>
   </div>
 </div>
 

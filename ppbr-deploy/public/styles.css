@@ -355,3 +355,85 @@ button, .tile { touch-action: manipulation; }
 }
 .rating-guide-row strong { color: var(--green-dark); white-space: nowrap; }
 .rating-guide-row:active { transform: scale(.99); background: #e7f3ea; }
+
+/* Scheduled session sign-up (Larry's approved mockups, Dec 10, 2026) */
+.plan-teaser { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.plan-teaser .btn { flex: none; }
+.plan-time-row { display: flex; gap: 12px; }
+.plan-time-row label { flex: 1; min-width: 0; }
+#view-plan input[type="date"], #view-plan input[type="time"], #view-plan select, #view-plan textarea {
+  display: block; width: 100%; margin-top: 5px; padding: 12px; font: inherit;
+  font-size: 17px; border: 2px solid #cfdcd3; border-radius: 10px; background: #fbfdfb; color: var(--ink);
+}
+#view-plan input:focus, #view-plan select:focus, #view-plan textarea:focus { outline: none; border-color: var(--green); }
+.upcoming-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%;
+  text-align: left; background: #f2f7f3; border: 2px solid #d8e2da; border-radius: 12px;
+  padding: 11px 12px; margin: 0 0 8px; cursor: pointer; font: inherit; color: var(--ink);
+}
+.upcoming-row:last-child { margin-bottom: 0; }
+.upcoming-title { font-weight: 800; }
+.upcoming-when { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+.upcoming-side { flex: none; text-align: right; }
+.upcoming-count { font-weight: 800; color: var(--green-dark); }
+.upcoming-status { font-size: 11.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-top: 2px; }
+.sess-card { padding: 19px 18px 18px; }
+.sess-eyebrow { font-size: 11.5px; font-weight: 800; letter-spacing: 1.6px; text-transform: uppercase; color: var(--green-dark); }
+.sess-title { font-size: 29px; line-height: 1.08; letter-spacing: -.4px; margin: 5px 0 8px; font-weight: 800; overflow-wrap: anywhere; }
+.sess-title.smaller { font-size: 24px; margin: 3px 0 5px; }
+.sess-when { font-size: 16.5px; font-weight: 750; line-height: 1.35; }
+.sess-where { font-size: 15.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.sess-where strong { color: var(--ink); }
+.sess-spots { margin-top: 16px; background: #f2f7f3; border: 1px solid #e2eae4; border-radius: 14px; padding: 12px 13px 13px; }
+.sess-spots-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.sess-spots-count { font-size: 20px; font-weight: 850; color: var(--green-dark); }
+.sess-spots-note { font-size: 13px; font-weight: 700; color: var(--muted); text-align: right; }
+.sess-bar { height: 9px; background: #dce8df; border-radius: 999px; overflow: hidden; margin-top: 9px; }
+.sess-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--court), var(--green)); border-radius: 999px; }
+.sess-details { margin-top: 7px; }
+.sess-detail { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 1px; border-bottom: 1px solid #e2eae4; font-size: 14.5px; }
+.sess-detail:last-child { border-bottom: none; }
+.sess-detail .label { color: var(--muted); font-weight: 650; }
+.sess-detail .value { font-weight: 800; text-align: right; }
+.sess-pill { display: inline-block; background: #e2f4e9; color: var(--green-dark); border-radius: 999px; padding: 3px 9px; font-size: 12.5px; font-weight: 850; }
+.sess-organizer { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sess-organizer small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 650; margin-top: 1px; }
+.sess-note { background: #f2f7f3; border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.45; margin-top: 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.sess-section-head { display: flex; align-items: baseline; justify-content: space-between; margin: 15px 0 9px; }
+.sess-section-head h2 { font-size: 17px; margin: 0; }
+.sess-section-head span { font-size: 12.5px; color: var(--muted); font-weight: 700; }
+.sess-roster { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sess-player { border: 1.5px solid #dbe5dd; border-radius: 13px; padding: 9px 3px 7px; text-align: center; min-width: 0; background: #fff; }
+.sess-player.you { border-color: var(--green); background: #eefaf2; box-shadow: 0 0 0 2px rgba(29,158,87,.16); }
+.sess-player.open { border-style: dashed; background: #fbfdfb; color: var(--muted); }
+.sess-avatar { width: 42px; height: 42px; border-radius: 50%; margin: 0 auto; display: flex; align-items: center; justify-content: center; background: #e3f0e7; color: var(--green-dark); font-size: 14px; font-weight: 850; object-fit: cover; }
+.sess-avatar.alt1 { background: #e7eef8; color: #315d82; }
+.sess-avatar.alt2 { background: #fff1bf; color: #7a5b00; }
+.sess-avatar.alt3 { background: #f3e8f7; color: #6c4478; }
+.sess-avatar.alt4 { background: #fde8df; color: #8a4b2a; }
+.sess-avatar.you { background: var(--green-dark); color: #fff; }
+.sess-avatar.empty { background: #eef2ef; color: #93a198; font-size: 20px; font-weight: 600; }
+.sess-organizer .sess-avatar { width: 34px; height: 34px; font-size: 12px; margin: 0; flex: none; }
+.sess-pname { font-size: 12.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 5px; }
+.sess-ppi { font-size: 11.5px; color: var(--muted); font-weight: 700; margin-top: 1px; }
+.sess-you-tag { font-size: 9.5px; letter-spacing: .7px; text-transform: uppercase; color: var(--green-dark); font-weight: 900; margin-top: 1px; }
+.sess-btn { display: block; width: 100%; text-align: center; text-decoration: none; box-sizing: border-box; }
+.sess-btn.primary { font-size: 18px; padding: 15px; margin-top: 16px; box-shadow: 0 4px 12px rgba(29,158,87,.22); }
+.sess-btn.secondary { margin-top: 9px; padding: 13px 14px; font-size: 16px; }
+.sess-linkrow { display: flex; justify-content: center; gap: 22px; margin-top: 11px; }
+.sess-linkrow button { border: none; background: none; font: inherit; font-size: 13.5px; font-weight: 800; color: var(--green-dark); cursor: pointer; padding: 4px 2px; }
+.sess-fine { font-size: 12px; line-height: 1.4; color: var(--muted); text-align: center; margin: 10px 8px 0; }
+.sess-confirm { display: flex; align-items: center; gap: 13px; background: #e9f7ee; border: 1.5px solid #bfe5cd; border-radius: 15px; padding: 13px 14px; margin-bottom: 15px; }
+.sess-confirm.wait { background: #fff8d9; border-color: #f0df8d; }
+.sess-confirm.bad { background: #fdf0f0; border-color: #e3b6b6; }
+.sess-check { flex: none; width: 46px; height: 46px; border-radius: 50%; background: var(--green); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 27px; font-weight: 800; box-shadow: 0 4px 10px rgba(29,158,87,.25); }
+.sess-confirm.wait .sess-check { background: #d9a800; box-shadow: none; font-size: 22px; }
+.sess-confirm.bad .sess-check { background: var(--red); box-shadow: none; }
+.sess-confirm h1 { font-size: 25px; margin: 0; color: var(--green-dark); }
+.sess-confirm.wait h1 { color: #665400; }
+.sess-confirm.bad h1 { color: var(--red); }
+.sess-confirm p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; font-weight: 650; line-height: 1.4; }
+.sess-saved { display: flex; gap: 9px; align-items: flex-start; background: #fff8d9; border: 1px solid #f0df8d; border-radius: 12px; padding: 10px 12px; margin-top: 12px; font-size: 13px; line-height: 1.4; }
+.sess-saved b { color: #665400; }
+.sess-cant { display: block; margin: 11px auto 0; border: none; background: none; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.sess-back { margin-bottom: 10px; }
