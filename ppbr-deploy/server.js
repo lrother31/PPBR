@@ -1076,7 +1076,7 @@ function gameView(g, viewerId) {
 
 app.post('/api/games', (req, res) => {
   const { crewId, submittedBy, partnerId, opp1Id, opp2Id, scoreMine, scoreOpp,
-    a1Id, a2Id, b1Id, b2Id } = req.body || {};
+    a1Id, a2Id, b1Id, b2Id, confirmDuplicate } = req.body || {};
   /* crewId is OPTIONAL: absent/null means a crew-less "quick game" — a
      one-off game (e.g. at the park) between any four active cardholders.
      Quick games move PPIs, history and lifetime stats exactly like crew
@@ -1129,6 +1129,41 @@ app.post('/api/games', (req, res) => {
     for (const id of ids) {
       const m = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, id);
       if (!m) return bad(res, 400, 'All four players must be in this crew.');
+    }
+  }
+  /* Duplicate guard (Larry, Dec 10, 2026): if the exact same teams and
+     score were already counted in the last 24 hours, stop before moving
+     any ratings and make the person logging it confirm this is really a
+     second game. Player order within a team does not matter, and neither
+     does which team the second person was on: an opponent entering 6-11
+     is the same game as the winner entering 11-6. Crew and quick games
+     are checked together, since accidentally re-logging a crew game as a
+     quick game is still a duplicate. Voided games do not trigger it. */
+  if (confirmDuplicate !== true) {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const sameTeam = (x, y) => x.length === y.length && x.every(id => y.includes(id));
+    const myTeam = [me.id, partner.id];
+    const theirTeam = [o1.id, o2.id];
+    const duplicate = db.prepare(
+      `SELECT * FROM games
+       WHERE status = 'counted' AND created_at >= ?
+         AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?)
+       ORDER BY id DESC`
+    ).all(cutoff, me.id, me.id, me.id, me.id).find(g =>
+      (sameTeam(myTeam, [g.a1, g.a2]) && sameTeam(theirTeam, [g.b1, g.b2]) &&
+        sm === g.score_a && so === g.score_b) ||
+      (sameTeam(myTeam, [g.b1, g.b2]) && sameTeam(theirTeam, [g.a1, g.a2]) &&
+        sm === g.score_b && so === g.score_a));
+    if (duplicate) {
+      const logger = getPlayer(duplicate.submitted_by);
+      return res.status(409).json({
+        error: 'It looks like this game was already logged. Are you sure you want to log it?',
+        code: 'POSSIBLE_DUPLICATE_GAME',
+        existingGame: {
+          ...gameView(duplicate, me.id),
+          submittedByName: logger ? logger.name : null,
+        },
+      });
     }
   }
   const deltas = computeDeltas({ a1: me, a2: partner, b1: o1, b2: o2 }, sm, so);
