@@ -403,8 +403,8 @@
       <h2>👥 My crews</h2>
       <div id="my-crews-list"></div>
       <div id="crew-awards-settings" class="hidden">
-        <label class="kind-option"><input id="my-show-awards" type="checkbox" checked> Show daily awards on my screen</label>
-        <label id="crew-awards-option" class="kind-option hidden"><input id="crew-show-awards" type="checkbox" checked> Show daily awards for this crew</label>
+        <label class="kind-option"><input id="my-show-awards" type="checkbox" checked> <span id="my-show-awards-label">Show daily awards on my screen</span></label>
+        <label id="crew-awards-option" class="kind-option hidden"><input id="crew-show-awards" type="checkbox" checked> <span id="crew-show-awards-label">Show daily awards for this crew</span></label>
         <p id="crew-awards-msg" class="muted small"></p>
       </div>
       <div class="divider"></div>
@@ -414,7 +414,7 @@
         <label class="kind-option"><input type="radio" name="new-crew-kind" value="sesh"> ⚡ Quick Pickle Sesh — one outing, then a final award breakdown</label>
       </div>
       <label>Crew name<input id="new-crew-name" type="text" placeholder="e.g. Tuesday Night Crew (a sesh can leave this blank)" maxlength="48"></label>
-      <label id="new-crew-awards-option" class="kind-option"><input id="new-crew-show-awards" type="checkbox" checked> Show daily awards for this crew <span class="hint">(you can change this later; games still count either way)</span></label>
+      <label id="new-crew-awards-option" class="kind-option"><input id="new-crew-show-awards" type="checkbox" checked> <span id="new-crew-awards-label">Show daily awards for this crew</span> <span class="hint">(you can change this later; games still count either way)</span></label>
       <button id="btn-create-crew" class="btn primary">Create</button>
       <p id="create-crew-msg" class="muted small"></p>
       <p class="muted small">Anyone with a player card can start one. You get a join code and QR to share — and your one PPI follows you into every crew and sesh.</p>

@@ -1035,30 +1035,37 @@ function renderAwards() {
   }).join('');
 }
 
-/* Daily-awards visibility (regular crews only). The API always returns the
-   computed awards; these settings only show or hide the five daily cards
-   and Award history. A sesh keeps its breakdown, daily cards, history, and
-   end-sesh controls exactly as before. */
+/* Awards visibility (regular crews AND Quick Pickle Seshes). The API always
+   returns the computed awards; these settings only show or hide award
+   presentation: the five daily cards, Award history, and — for a sesh —
+   the breakdown's award lines (#sesh-awards). The sesh card itself, its
+   status line (#sesh-sub), and the End this sesh button are NOT awards, so
+   they are never touched here and stay usable while awards are hidden. */
 function applyAwardVisibility(visible) {
   document.querySelectorAll('[data-award-card]').forEach(card => card.classList.toggle('hidden', !visible));
   const history = $('award-history-card');
   if (history) history.classList.toggle('hidden', !visible);
+  const seshAwards = $('sesh-awards');
+  if (seshAwards) seshAwards.classList.toggle('hidden', !visible);
 }
 
 function renderAwardSettings() {
   const settings = $('crew-awards-settings');
   if (!settings) return;
   const crew = currentCrew();
-  if (!crew || !crewDetail || crewDetail.crew.id !== crew.id || crewDetail.crew.kind !== 'crew') {
+  if (!crew || !crewDetail || crewDetail.crew.id !== crew.id) {
     settings.classList.add('hidden');
     applyAwardVisibility(true);
     return;
   }
+  const isSesh = crewDetail.crew.kind === 'sesh';
   const crewOn = crewDetail.crew.showAwards !== false;
   const myOn = crewDetail.myShowAwards !== null && crewDetail.myShowAwards !== undefined
     ? crewDetail.myShowAwards !== false
     : crew.myShowAwards !== false;
   settings.classList.remove('hidden');
+  $('my-show-awards-label').textContent = isSesh ? 'Show awards on my screen' : 'Show daily awards on my screen';
+  $('crew-show-awards-label').textContent = isSesh ? 'Show awards for this sesh' : 'Show daily awards for this crew';
   const myBox = $('my-show-awards');
   myBox.checked = myOn;
   myBox.disabled = !crewOn;
@@ -1069,8 +1076,12 @@ function renderAwardSettings() {
   crewBox.checked = crewOn;
   crewBox.disabled = false;
   $('crew-awards-msg').textContent = !crewOn
-    ? 'Daily awards are off for this crew, so they\'re hidden for everyone. Games still count.'
-    : (!myOn ? 'Daily awards are hidden on your screen. Games still count.' : '');
+    ? (isSesh
+      ? 'Awards are off for this sesh, so they\'re hidden for everyone. Games still count.'
+      : 'Daily awards are off for this crew, so they\'re hidden for everyone. Games still count.')
+    : (!myOn
+      ? (isSesh ? 'Awards are hidden on your screen. Games still count.' : 'Daily awards are hidden on your screen. Games still count.')
+      : '');
   applyAwardVisibility(crewOn && myOn);
 }
 
@@ -1104,9 +1115,13 @@ async function saveAwardSetting(scope, checkbox) {
 }
 
 function renderNewCrewAwardsOption() {
+  // The checkbox stays visible for BOTH kinds; only its wording follows the
+  // selected type.
   const kind = (document.querySelector('input[name="new-crew-kind"]:checked') || {}).value || 'crew';
   const option = $('new-crew-awards-option');
-  if (option) option.classList.toggle('hidden', kind === 'sesh');
+  if (option) option.classList.remove('hidden');
+  const label = $('new-crew-awards-label');
+  if (label) label.textContent = kind === 'sesh' ? 'Show awards for this sesh' : 'Show daily awards for this crew';
 }
 
 function renderMyCrews() {
@@ -1130,7 +1145,7 @@ function renderSesh() {
   if (!card) return;
   const crew = currentCrew();
   const sa = crewDetail && crewDetail.seshAwards;
-  if (!crew || !crewDetail || crewDetail.crew.kind !== 'sesh' || !sa) {
+  if (!crew || !crewDetail || crewDetail.crew.id !== crew.id || crewDetail.crew.kind !== 'sesh' || !sa) {
     card.classList.add('hidden');
     return;
   }
