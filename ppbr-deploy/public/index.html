@@ -65,6 +65,7 @@
       <label>Your current rating <span class="hint">(self-reported — your starting PPI)</span>
         <input id="ob-dupr" type="number" step="0.01" min="1" max="8.5" inputmode="decimal" placeholder="e.g. 3.85">
       </label>
+      <div><button id="btn-rating-guide" class="btn linklike" type="button">Never had a rating? No stress.</button></div>
       <p class="muted small">We suggest basing it on a current rating from any widely recognized pickleball rating system, if you have one — otherwise, your best honest estimate. It's only a starting point; your games take it from there.</p>
       <label>Phone <span class="hint">(required — it's how you get your card back on any phone or browser)</span>
         <input id="ob-phone" type="tel" autocomplete="tel" placeholder="e.g. 480-555-1234">
@@ -646,6 +647,25 @@
   <div class="modal-card">
     <p>Got it — thanks for the feedback. Alfred runs our small but mighty development team (the headband is mostly for morale), and we’ll take your request seriously. Seriously. Thanks for helping make PPI the best it can be — you’re kind of a Big Dill.</p>
     <button id="btn-feedback-done" class="btn primary" type="button">Back to my card</button>
+  </div>
+</div>
+
+<div id="rating-guide-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rating-guide-title">
+  <div class="modal-card rating-guide-card">
+    <button id="btn-rating-guide-x" class="install-x" type="button" aria-label="Close rating guide">×</button>
+    <h2 id="rating-guide-title">Never had a rating?</h2>
+    <p class="muted">Pick the description that sounds most like your game today. Tap one and we’ll fill in a starting number — you can still change it.</p>
+    <div class="rating-guide-rows">
+      <button class="rating-guide-row" type="button" data-rating-fill="2.25"><strong>2.0–2.5</strong> — New to the game. You’re learning the rules and scoring, working on getting serves in, and rallies are usually pretty short.</button>
+      <button class="rating-guide-row" type="button" data-rating-fill="2.75"><strong>2.5–3.0</strong> — You can keep score and usually get serves and returns in. Rallies last longer, but positioning and consistency are still coming together.</button>
+      <button class="rating-guide-row" type="button" data-rating-fill="3.25"><strong>3.0–3.5</strong> — You hit fairly consistent groundstrokes, get to the kitchen, and are starting to dink and drop the ball. Pressure still causes some mistakes.</button>
+      <button class="rating-guide-row" type="button" data-rating-fill="3.75"><strong>3.5–4.0</strong> — Your serves and returns are reliable, you can dink with control, and you use third-shot drops or drives with a plan.</button>
+      <button class="rating-guide-row" type="button" data-rating-fill="4.25"><strong>4.0–4.5</strong> — You’re consistent and patient, reset hard balls, attack the right ones, and make few unforced errors.</button>
+      <button class="rating-guide-row" type="button" data-rating-fill="4.75"><strong>4.5–5.0</strong> — Advanced control, spin, power, and shot selection. You can spot weaknesses and adjust your strategy during a game.</button>
+      <button class="rating-guide-row" type="button" data-rating-fill="5.0"><strong>5.0+</strong> — Elite-level play. Fast hands, very few mistakes, and you can dictate points against strong competition.</button>
+    </div>
+    <p class="muted">Don’t overthink it — it’s not that big of a deal. After a handful of games, your rating will start to calibrate to your true pickup pickleball skill level.</p>
+    <button id="btn-rating-guide-done" class="btn primary" type="button">Back to sign-up</button>
   </div>
 </div>
 

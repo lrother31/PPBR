@@ -343,3 +343,15 @@ button, .tile { touch-action: manipulation; }
   padding: 12px 14px; margin: 14px 0 0;
 }
 .install-copy-status { min-height: 22px; font-size: 15px; font-weight: 700; color: var(--green-dark); margin: 8px 0 12px; overflow-wrap: anywhere; }
+
+/* "Never had a rating?" sign-up guide (Larry, Dec 10, 2026) */
+.rating-guide-card { position: relative; max-height: 92vh; overflow: auto; }
+.rating-guide-card h2 { padding-right: 38px; }
+.rating-guide-rows { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.rating-guide-row {
+  appearance: none; width: 100%; text-align: left; cursor: pointer;
+  background: #f2f7f3; border: 1.5px solid #cfe0d4; border-radius: 12px;
+  padding: 11px 13px; font: inherit; font-size: 15px; line-height: 1.4; color: var(--ink);
+}
+.rating-guide-row strong { color: var(--green-dark); white-space: nowrap; }
+.rating-guide-row:active { transform: scale(.99); background: #e7f3ea; }

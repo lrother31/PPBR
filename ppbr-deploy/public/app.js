@@ -1838,6 +1838,27 @@ async function peSave() {
 function wireEvents() {
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
 
+  // "Never had a rating?" guide (Larry, Dec 10, 2026): tapping a range
+  // fills the sign-up rating with a starting number they can still edit.
+  const closeRatingGuide = () => $('rating-guide-modal').classList.add('hidden');
+  $('btn-rating-guide').addEventListener('click', () => {
+    $('rating-guide-modal').classList.remove('hidden');
+  });
+  $('btn-rating-guide-done').addEventListener('click', closeRatingGuide);
+  $('btn-rating-guide-x').addEventListener('click', closeRatingGuide);
+  $('rating-guide-modal').addEventListener('click', (e) => {
+    if (e.target === $('rating-guide-modal')) closeRatingGuide();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('rating-guide-modal').classList.contains('hidden')) closeRatingGuide();
+  });
+  document.querySelectorAll('[data-rating-fill]').forEach((row) => {
+    row.addEventListener('click', () => {
+      $('ob-dupr').value = row.dataset.ratingFill;
+      closeRatingGuide();
+    });
+  });
+
   $('ob-create').addEventListener('click', async () => {
     const err = $('ob-error');
     err.classList.add('hidden');
