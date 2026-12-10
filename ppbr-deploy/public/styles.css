@@ -20,7 +20,12 @@ body {
   padding-bottom: 92px;
 }
 .topbar {
-  color: #fff; text-align: center; padding: 18px 12px 6px;
+  color: #fff; text-align: center;
+  /* Clear the iPhone status bar / notch on every phone: the page runs
+     under a translucent status bar (viewport-fit=cover), so the header
+     must add the safe-area inset itself — without it the content rides
+     up under the clock and leaves a cloudy strip (Larry, Dec 9, 2026). */
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 12px 6px;
 }
 .brand { font-size: 34px; font-weight: 800; letter-spacing: 1px; }
 .brand span { color: var(--accent); }
@@ -198,7 +203,7 @@ button, .tile { touch-action: manipulation; }
 .quickadd { margin-top: 16px; background: #f7faf7; border-radius: 12px; padding: 10px 12px; }
 .quickadd summary { font-weight: 700; cursor: pointer; padding: 4px 0; }
 .score-row { display: flex; gap: 12px; }
-.score-box { flex: 1; text-align: center; background: #f2f7f3; border-radius: 12px; padding: 12px 6px; }
+.score-box { flex: 1; min-width: 0; text-align: center; background: #f2f7f3; border-radius: 12px; padding: 12px 6px; }
 .score-label { font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); font-size: 13px; }
 .stepper { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; }
 .step-btn {
