@@ -133,6 +133,43 @@ function statsFor(playerId) {
   };
 }
 
+/* The self-reported rating currently on a card was entered by the latest
+   baseline/rebaseline event. History-row order (not a client-supplied or
+   external date) is the source of truth, so existing cards backfill from
+   sign-up or their latest rebaseline with no migration. A card whose
+   history is somehow missing falls back to its creation date. */
+function ratingEntryFor(p) {
+  const row = db.prepare(
+    `SELECT type, created_at FROM rating_history
+     WHERE player_id = ? AND type IN ('baseline', 'rebaseline')
+     ORDER BY id DESC LIMIT 1`
+  ).get(p.id);
+  return row
+    ? { ratingEnteredAt: row.created_at, ratingEntryType: row.type }
+    : { ratingEnteredAt: p.created_at, ratingEntryType: 'baseline' };
+}
+
+/* Counted games since a player's latest rebaseline, for the quick
+   recalibration ramp. The game history row must come after the rebaseline
+   row, and the game must currently be counted: a vetoed game therefore
+   does not consume the 10-game window, while undoing that veto counts it
+   again. Returns null when the player has never recalibrated. */
+function recalibrationGamesFor(playerId) {
+  const latest = db.prepare(
+    `SELECT id FROM rating_history
+     WHERE player_id = ? AND type = 'rebaseline'
+     ORDER BY id DESC LIMIT 1`
+  ).get(playerId);
+  if (!latest) return null;
+  return db.prepare(
+    `SELECT COUNT(DISTINCT h.game_id) AS n
+     FROM rating_history h
+     JOIN games g ON g.id = h.game_id
+     WHERE h.player_id = ? AND h.type = 'game' AND h.id > ?
+       AND g.status = 'counted'`
+  ).get(playerId, latest.id).n;
+}
+
 function publicPlayer(p) {
   if (!p) return null;
   return {
@@ -149,6 +186,7 @@ function publicPlayer(p) {
     trend7: trendFor(p, 7),
     trend14: trendFor(p, 14),
     stats: statsFor(p.id),
+    ...ratingEntryFor(p),
     createdAt: p.created_at,
   };
 }
@@ -379,6 +417,12 @@ function recomputeAllRatings() {
   const history = db.prepare('SELECT * FROM rating_history ORDER BY id ASC').all();
   const current = new Map();   // player_id -> running ppbr
   const played = new Map();    // player_id -> running counted games (experience ramp)
+  // player_id -> null, or { eligible:Set, counted:Set } for games first
+  // encountered after that player's latest rebaseline in this event walk.
+  // Keeping both sets makes replay match live play event by event: a veto
+  // removes a game from the 10-game window, an un-veto restores it, and a
+  // game from before the rebaseline can never enter the window later.
+  const recalibration = new Map();
   const gameDeltas = new Map(); // game_id -> { playerId: delta }
   // Which (game, event, player) rows actually exist. A self-removed player's
   // rows are deleted, so their running state must be advanced silently by
@@ -386,9 +430,15 @@ function recomputeAllRatings() {
   const rowKeys = new Set(history.map(h => `${h.game_id}|${h.type}|${h.player_id}`));
   const shadowDone = new Set(); // silent state moves already applied for row-less players
   const ratingOf = (id) => current.get(id) ?? byId.get(id)?.baseline_ppbr ?? 3.5;
+  const updateRecalibrationWindow = (id, gameId, sign) => {
+    const recal = recalibration.get(id);
+    if (!recal || !recal.eligible.has(gameId)) return;
+    if (sign < 0) recal.counted.delete(gameId);
+    else recal.counted.add(gameId);
+  };
   const changed = [];
   tx(() => {
-    for (const p of players) { current.set(p.id, null); played.set(p.id, 0); }
+    for (const p of players) { current.set(p.id, null); played.set(p.id, 0); recalibration.set(p.id, null); }
     const setRow = (h, before, after) =>
       db.prepare('UPDATE rating_history SET ppbr_before = ?, ppbr_after = ? WHERE id = ?').run(before, after, h.id);
     for (const h of history) {
@@ -396,13 +446,19 @@ function recomputeAllRatings() {
       if (h.type === 'baseline' || h.type === 'rebaseline') {
         const before = current.get(pid);
         current.set(pid, h.ppbr_after);
-        if (h.type === 'rebaseline') setRow(h, before, h.ppbr_after);
+        if (h.type === 'rebaseline') {
+          setRow(h, before, h.ppbr_after);
+          recalibration.set(pid, { eligible: new Set(), counted: new Set() });
+        }
         continue;
       }
       const g = games.get(h.game_id);
       if (!g) continue;
       if (!gameDeltas.has(g.id)) {
-        const stub = (id) => ({ id, ppbr: ratingOf(id), games_played: played.get(id) || 0 });
+        const stub = (id) => ({
+          id, ppbr: ratingOf(id), games_played: played.get(id) || 0,
+          recalibration_games: recalibration.get(id) ? recalibration.get(id).counted.size : null,
+        });
         const raw = computeDeltas(
           { a1: stub(g.a1), a2: stub(g.a2), b1: stub(g.b1), b2: stub(g.b2) }, g.score_a, g.score_b);
         const dmap = { applied: {} };
@@ -412,6 +468,8 @@ function recomputeAllRatings() {
           dmap.applied[id] = { before, after: round3(before + dmap[id]) };
           current.set(id, dmap.applied[id].after);
           played.set(id, (played.get(id) || 0) + 1);
+          const recal = recalibration.get(id);
+          if (recal) { recal.eligible.add(g.id); recal.counted.add(g.id); }
           db.prepare('INSERT INTO game_moves (game_id, player_id, delta) VALUES (?, ?, ?) ' +
             'ON CONFLICT(game_id, player_id) DO UPDATE SET delta = excluded.delta').run(g.id, id, dmap[id]);
         }
@@ -430,6 +488,7 @@ function recomputeAllRatings() {
         const sign = h.type === 'veto_reversal' ? -1 : 1;
         before = ratingOf(pid); after = round3(before + sign * d);
         played.set(pid, sign < 0 ? Math.max(0, (played.get(pid) || 0) - 1) : (played.get(pid) || 0) + 1);
+        updateRecalibrationWindow(pid, g.id, sign);
         current.set(pid, after);
         // Participants whose own row for this event was deleted (self-
         // removal) still need their shadow state moved, or later games
@@ -445,6 +504,7 @@ function recomputeAllRatings() {
           if (od === undefined) continue;
           current.set(otherId, round3(ratingOf(otherId) + sign * od));
           played.set(otherId, sign < 0 ? Math.max(0, (played.get(otherId) || 0) - 1) : (played.get(otherId) || 0) + 1);
+          updateRecalibrationWindow(otherId, g.id, sign);
         }
       } else continue;
       setRow(h, before, after);
@@ -1224,7 +1284,11 @@ app.post('/api/games', (req, res) => {
       });
     }
   }
-  const deltas = computeDeltas({ a1: me, a2: partner, b1: o1, b2: o2 }, sm, so);
+  const withRecalibration = (p) => ({ ...p, recalibration_games: recalibrationGamesFor(p.id) });
+  const deltas = computeDeltas({
+    a1: withRecalibration(me), a2: withRecalibration(partner),
+    b1: withRecalibration(o1), b2: withRecalibration(o2),
+  }, sm, so);
   const ts = nowIso();
   const gameId = tx(() => {
     const info = db.prepare(
