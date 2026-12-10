@@ -5,6 +5,7 @@
  * small JSON API. Single service; listens on process.env.PORT (default 3000).
  */
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { db, nowIso } = require('./lib/db');
@@ -266,6 +267,11 @@ app.delete('/api/players/:id', (req, res) => {
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const ts = nowIso();
   tx(() => {
+    // Scheduled sessions first, while the card is still active: drop their
+    // sign-ups (promoting the waitlist into any spot that opens) and cancel
+    // upcoming sessions they organized, so nobody is left counting on a
+    // sesh whose organizer is gone.
+    removePlayerFromSessions(p.id, ts);
     db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM checkins WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM crew_members WHERE player_id = ?').run(p.id);
@@ -721,6 +727,20 @@ function playerCrews(playerId) {
     .map(c => ({ ...c, showAwards: c.showAwards !== 0, myShowAwards: c.myShowAwards !== 0 }));
 }
 
+/* A unique shareable join code from a crew/sesh name ("OCOTILLO-CREW-K7QX"),
+   or null after a dozen collisions. Shared by crew creation and by a
+   scheduled session converting into a Quick Pickle Sesh. */
+function uniqueCrewJoinCode(name) {
+  const base = (String(name).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || 'CREW');
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  for (let i = 0; i < 12; i++) {
+    const suffix = Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+    const cand = `${base}-${suffix}`;
+    if (!db.prepare('SELECT 1 FROM crews WHERE join_code = ?').get(cand)) return cand;
+  }
+  return null;
+}
+
 /* Create a crew or a Quick Pickle Sesh. Anyone with a player card can create
    one; the creator is its first member and gets a unique join code to share.
    A player's ONE PPBR lives on their player record, so it follows them into
@@ -743,14 +763,7 @@ app.post('/api/crews', (req, res) => {
     const label = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Phoenix', month: 'short', day: 'numeric' }).format(new Date());
     clean = `Quick Pickle Sesh — ${label}`;
   }
-  const base = (clean.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || 'CREW');
-  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  let code = null;
-  for (let i = 0; i < 12 && !code; i++) {
-    const suffix = Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
-    const cand = `${base}-${suffix}`;
-    if (!db.prepare('SELECT 1 FROM crews WHERE join_code = ?').get(cand)) code = cand;
-  }
+  const code = uniqueCrewJoinCode(clean);
   if (!code) return bad(res, 500, 'Could not create a join code — try again.');
   const ts = nowIso();
   const crewId = tx(() => {
@@ -841,6 +854,10 @@ app.delete('/api/crews/:id', (req, res) => {
   const gameCount = db.prepare('SELECT COUNT(*) AS n FROM games WHERE crew_id = ?').get(crew.id).n;
   if (gameCount > 0) return bad(res, 400, "This crew has games logged in it, so it can't be deleted — those games are part of the other players' records.");
   tx(() => {
+    // A scheduled session must never block the deletion: unlink it from
+    // this crew (and, if this was the sesh it started, let it start fresh).
+    db.prepare('UPDATE sessions SET crew_id = NULL WHERE crew_id = ?').run(crew.id);
+    db.prepare('UPDATE sessions SET started_crew_id = NULL WHERE started_crew_id = ?').run(crew.id);
     db.prepare('DELETE FROM activity WHERE crew_id = ?').run(crew.id);
     db.prepare('DELETE FROM checkins WHERE crew_id = ?').run(crew.id);
     db.prepare('DELETE FROM crew_members WHERE crew_id = ?').run(crew.id);
@@ -1391,6 +1408,419 @@ app.get('/api/players/:id/history', (req, res) => {
     'SELECT id, game_id AS gameId, type, ppbr_before AS ppbrBefore, ppbr_after AS ppbrAfter, note, created_at AS createdAt FROM rating_history WHERE player_id = ? ORDER BY id ASC'
   ).all(pid);
   res.json({ history: rows });
+});
+
+/* ---------------- scheduled session sign-up (Larry, Dec 10, 2026) -------
+ * A future sesh with a fixed number of spots, shared by a long random
+ * token link. Opening the link is a PREVIEW only — nobody is signed up
+ * until they tap join. The creator is auto-confirmed; when the spots
+ * fill, later sign-ups waitlist in sign-up order, and a confirmed player
+ * dropping out promotes the earliest waitlisted player in the same
+ * transaction, so the spot count is never wrong and the last spot can
+ * never be taken twice. On game day the creator or any confirmed player
+ * converts the session into a Quick Pickle Sesh (once — starting again
+ * returns the same sesh) carrying the confirmed players, and games log
+ * there as usual. Phone numbers never appear in any session response:
+ * people go through publicPlayer, like everywhere else. */
+
+const SESSION_START_GRACE_MS = 15 * 60 * 1000;  // clock skew / "starting now"
+const SESSION_MAX_MS = 24 * 60 * 60 * 1000;
+const SESSION_START_LATE_MS = 12 * 60 * 60 * 1000; // start allowed up to 12h after the end
+
+const sessionByToken = (token) =>
+  db.prepare('SELECT * FROM sessions WHERE token = ?').get(String(token || ''));
+
+function sessionView(s, viewerId) {
+  const signups = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? ORDER BY id ASC').all(s.id);
+  const people = (status) => signups
+    .filter(r => r.status === status)
+    .map(r => publicPlayer(getPlayer(r.player_id)))
+    .filter(Boolean);
+  const confirmed = people('confirmed');
+  const crew = s.crew_id ? db.prepare('SELECT id, name FROM crews WHERE id = ?').get(s.crew_id) : null;
+  const mine = viewerId ? signups.find(r => r.player_id === viewerId) : null;
+  return {
+    id: s.id,
+    token: s.token,
+    title: s.title,
+    location: s.location,
+    note: s.note || '',
+    startsAt: s.starts_at,
+    endsAt: s.ends_at,
+    timezone: s.timezone,
+    spots: s.spots,
+    courtsReserved: s.courts_reserved !== 0,
+    suggestedMin: s.suggested_min,
+    suggestedMax: s.suggested_max,
+    crew: crew ? { id: crew.id, name: crew.name } : null,
+    organizer: publicPlayer(getPlayer(s.created_by)),
+    confirmed,
+    waitlist: people('waitlisted'),
+    confirmedCount: confirmed.length,
+    spotsLeft: Math.max(0, s.spots - confirmed.length),
+    cancelledAt: s.cancelled_at || null,
+    startedCrewId: s.started_crew_id || null,
+    myStatus: mine ? mine.status : null,
+    isOrganizer: !!viewerId && viewerId === s.created_by,
+    createdAt: s.created_at,
+  };
+}
+
+/* A viewer is optional on a preview link: an unknown or removed card id
+   simply previews anonymously instead of blocking the page. */
+function sessionViewer(id) {
+  const p = getPlayer(Number(id));
+  return p && !p.removed_at ? p : null;
+}
+
+/* If the session already converted into a Quick Pickle Sesh that is still
+   going, a newly confirmed player (late join or waitlist promotion) lands
+   on that sesh's roster too, so they can actually be picked for a game. */
+function addConfirmedToStartedSesh(s, playerId) {
+  if (!s.started_crew_id) return;
+  const crew = db.prepare('SELECT id, ended_at FROM crews WHERE id = ?').get(s.started_crew_id);
+  if (!crew || crew.ended_at) return;
+  db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
+    .run(crew.id, playerId, nowIso());
+}
+
+/* Fill every open confirmed spot from the front of the waitlist, in
+   sign-up order. Callers run this inside the same transaction as the
+   drop-out that opened the spot. Cancelled or finished sessions never
+   promote anybody. */
+function promoteSessionWaitlist(sessionId) {
+  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+  if (!s || s.cancelled_at || Date.now() >= new Date(s.ends_at).getTime()) return;
+  for (;;) {
+    const n = db.prepare(
+      "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'"
+    ).get(s.id).n;
+    if (n >= s.spots) return;
+    const next = db.prepare(
+      "SELECT * FROM session_signups WHERE session_id = ? AND status = 'waitlisted' ORDER BY id ASC LIMIT 1"
+    ).get(s.id);
+    if (!next) return;
+    db.prepare("UPDATE session_signups SET status = 'confirmed' WHERE id = ?").run(next.id);
+    addConfirmedToStartedSesh(s, next.player_id);
+  }
+}
+
+/* Self-removal cleanup, run inside the player-deletion transaction:
+   upcoming sessions the player organized (and has not started) are
+   cancelled — nobody should be counting on a sesh whose organizer is
+   gone — and every sign-up of theirs is deleted, promoting the waitlist
+   into any confirmed spot that opens in a session still on. */
+function removePlayerFromSessions(playerId, ts) {
+  db.prepare(
+    'UPDATE sessions SET cancelled_at = ? WHERE created_by = ? AND cancelled_at IS NULL AND started_crew_id IS NULL AND ends_at > ?'
+  ).run(ts, playerId, ts);
+  const mine = db.prepare('SELECT * FROM session_signups WHERE player_id = ?').all(playerId);
+  for (const row of mine) {
+    db.prepare('DELETE FROM session_signups WHERE id = ?').run(row.id);
+    if (row.status === 'confirmed') promoteSessionWaitlist(row.session_id);
+  }
+}
+
+/* "Thursday 5 AM sesh" / "Thursday 5:30 AM sesh", in the creator's zone. */
+function defaultSessionTitle(startsAt, timezone) {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone, weekday: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
+    }).formatToParts(startsAt).map(p => [p.type, p.value]));
+    const time = parts.minute === '00'
+      ? `${parts.hour} ${parts.dayPeriod}`
+      : `${parts.hour}:${parts.minute} ${parts.dayPeriod}`;
+    return `${parts.weekday} ${time} sesh`;
+  } catch { return 'Pickleball sesh'; }
+}
+
+app.post('/api/sessions', (req, res) => {
+  const body = req.body || {};
+  const p = getPlayer(Number(body.playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  for (const field of ['title', 'location', 'note', 'timezone']) {
+    if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
+      return bad(res, 400, 'That sesh could not be read. Check the details and try again.');
+    }
+  }
+  const titleIn = String(body.title || '').trim().replace(/\s+/g, ' ');
+  const location = String(body.location || '').trim().replace(/\s+/g, ' ');
+  const note = String(body.note || '').trim();
+  if (titleIn.length > 100) return bad(res, 400, 'Keep the sesh name under 100 characters.');
+  if (!location) return bad(res, 400, 'Add where you are playing.');
+  if (location.length > 160) return bad(res, 400, 'Keep the location under 160 characters.');
+  if (note.length > 1000) return bad(res, 400, 'Keep the note under 1000 characters.');
+
+  const timezone = String(body.timezone || '').trim() || 'America/Phoenix';
+  if (timezone.length > 64) return bad(res, 400, 'That timezone could not be read.');
+  try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }); }
+  catch { return bad(res, 400, 'That timezone could not be read.'); }
+
+  const isoDate = (v) => {
+    if (typeof v !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.test(v.trim())) return null;
+    const d = new Date(v.trim());
+    return Number.isFinite(d.getTime()) ? d : null;
+  };
+  const startsAt = isoDate(body.startsAt);
+  const endsAt = isoDate(body.endsAt);
+  if (!startsAt || !endsAt) return bad(res, 400, 'Pick a valid date, start time and end time.');
+  if (endsAt <= startsAt) return bad(res, 400, 'The end time has to be after the start time.');
+  if (endsAt - startsAt > SESSION_MAX_MS) return bad(res, 400, 'A sesh can run up to 24 hours.');
+  if (startsAt.getTime() < Date.now() - SESSION_START_GRACE_MS) {
+    return bad(res, 400, 'That start time has already passed.');
+  }
+
+  const spots = body.spots === undefined || body.spots === null || body.spots === ''
+    ? 8 : Number(body.spots);
+  if (!Number.isInteger(spots) || spots < 2 || spots > 64) {
+    return bad(res, 400, 'Spots must be a whole number between 2 and 64.');
+  }
+  if (body.courtsReserved !== undefined && typeof body.courtsReserved !== 'boolean') {
+    return bad(res, 400, 'Courts reserved must be true or false.');
+  }
+
+  const hasMin = !(body.suggestedMin === undefined || body.suggestedMin === null || body.suggestedMin === '');
+  const hasMax = !(body.suggestedMax === undefined || body.suggestedMax === null || body.suggestedMax === '');
+  if (hasMin !== hasMax) {
+    return bad(res, 400, 'Give both a low and a high suggested rating, or leave both blank.');
+  }
+  let suggestedMin = null, suggestedMax = null;
+  if (hasMin) {
+    suggestedMin = Number(body.suggestedMin);
+    suggestedMax = Number(body.suggestedMax);
+    if (!validDupr(suggestedMin) || !validDupr(suggestedMax)) {
+      return bad(res, 400, 'Suggested ratings must be numbers between 1 and 8.5.');
+    }
+    if (suggestedMin > suggestedMax) {
+      return bad(res, 400, 'The low suggested rating has to be at or below the high one.');
+    }
+    suggestedMin = round3(suggestedMin);
+    suggestedMax = round3(suggestedMax);
+  }
+
+  let crewId = null;
+  if (!(body.crewId === undefined || body.crewId === null || body.crewId === '')) {
+    crewId = Number(body.crewId);
+    const crew = Number.isInteger(crewId)
+      ? db.prepare('SELECT * FROM crews WHERE id = ?').get(crewId) : null;
+    if (!crew) return bad(res, 404, 'Crew not found.');
+    const member = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?')
+      .get(crew.id, p.id);
+    if (!member) return bad(res, 403, 'You are not a member of that crew.');
+  }
+
+  const title = titleIn || defaultSessionTitle(startsAt, timezone);
+  const ts = nowIso();
+  const sessionId = tx(() => {
+    let token = null;
+    for (let i = 0; i < 8 && !token; i++) {
+      const cand = crypto.randomBytes(32).toString('base64url');
+      if (!sessionByToken(cand)) token = cand;
+    }
+    if (!token) throw new Error('session token collision');
+    const info = db.prepare(
+      `INSERT INTO sessions (token, title, location, note, starts_at, ends_at, timezone,
+         spots, courts_reserved, suggested_min, suggested_max, crew_id, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(token, title, location, note, startsAt.toISOString(), endsAt.toISOString(), timezone,
+      spots, body.courtsReserved ? 1 : 0, suggestedMin, suggestedMax, crewId, p.id, ts);
+    const id = Number(info.lastInsertRowid);
+    db.prepare(
+      "INSERT INTO session_signups (session_id, player_id, status, created_at) VALUES (?, ?, 'confirmed', ?)"
+    ).run(id, p.id, ts);
+    return id;
+  });
+  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+  res.status(201).json({ session: sessionView(s, p.id) });
+});
+
+/* Preview: reading a session link never signs anybody up. */
+app.get('/api/sessions/:token', (req, res) => {
+  const s = sessionByToken(req.params.token);
+  if (!s) return bad(res, 404, 'That sesh link does not match a scheduled sesh.');
+  const viewer = sessionViewer(req.query.playerId);
+  res.json({ session: sessionView(s, viewer ? viewer.id : null) });
+});
+
+/* Shared shape for the session actions: run the whole check-and-change in
+   one IMMEDIATE transaction; the body returns either { httpError } or the
+   JSON to send. */
+function sessionAction(req, res, fn) {
+  const p = getPlayer(Number((req.body || {}).playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  const out = tx(() => {
+    const s = sessionByToken(req.params.token);
+    if (!s) return { httpError: [404, 'That sesh link does not match a scheduled sesh.'] };
+    return fn(s, p);
+  });
+  if (out.httpError) return bad(res, out.httpError[0], out.httpError[1]);
+  res.json(out);
+}
+
+app.post('/api/sessions/:token/join', (req, res) => sessionAction(req, res, (s, p) => {
+  const existing = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
+  if (existing) return { session: sessionView(s, p.id) }; // duplicate join: no change
+  if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so sign-up is closed.'] };
+  if (Date.now() >= new Date(s.ends_at).getTime()) {
+    return { httpError: [400, 'This sesh is over, so sign-up is closed.'] };
+  }
+  const n = db.prepare(
+    "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'"
+  ).get(s.id).n;
+  const status = n < s.spots ? 'confirmed' : 'waitlisted';
+  db.prepare('INSERT INTO session_signups (session_id, player_id, status, created_at) VALUES (?, ?, ?, ?)')
+    .run(s.id, p.id, status, nowIso());
+  if (status === 'confirmed') addConfirmedToStartedSesh(s, p.id);
+  return { session: sessionView(s, p.id) };
+}));
+
+app.post('/api/sessions/:token/leave', (req, res) => sessionAction(req, res, (s, p) => {
+  if (s.created_by === p.id) {
+    return { httpError: [400, "You organized this sesh, so you can't drop out of it — cancel it instead."] };
+  }
+  const mine = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
+  if (!mine) return { session: sessionView(s, p.id) }; // already out: no change
+  db.prepare('DELETE FROM session_signups WHERE id = ?').run(mine.id);
+  // A confirmed spot opening pulls the earliest waitlisted player in,
+  // right here in the same transaction. (If the sesh already started,
+  // the player who left stays on that sesh's roster — games they played
+  // are part of the record, and they can leave the sesh itself anytime.)
+  if (mine.status === 'confirmed') promoteSessionWaitlist(s.id);
+  return { session: sessionView(sessionByToken(s.token), p.id) };
+}));
+
+app.post('/api/sessions/:token/cancel', (req, res) => sessionAction(req, res, (s, p) => {
+  if (s.created_by !== p.id) {
+    return { httpError: [403, 'Only the player who organized this sesh can cancel it.'] };
+  }
+  if (s.cancelled_at) return { session: sessionView(s, p.id) }; // already cancelled
+  if (s.started_crew_id) {
+    return { httpError: [400, 'This sesh has already started — end the Quick Pickle Sesh instead of cancelling.'] };
+  }
+  db.prepare('UPDATE sessions SET cancelled_at = ? WHERE id = ?').run(nowIso(), s.id);
+  return { session: sessionView(sessionByToken(s.token), p.id) };
+}));
+
+/* Game day: convert the session into a Quick Pickle Sesh carrying the
+   confirmed players (never the waitlist). The creator or any confirmed
+   player can start it — the organizer running late should not hold up
+   the courts — and it is idempotent: starting again returns the same
+   sesh. The sesh itself belongs to the session's creator, so only they
+   can end or delete it, exactly like a sesh they made by hand. */
+app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s, p) => {
+  if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so it cannot be started.'] };
+  const mine = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
+  if (s.created_by !== p.id && (!mine || mine.status !== 'confirmed')) {
+    return { httpError: [403, 'Only the organizer or a confirmed player can start this sesh.'] };
+  }
+  if (s.started_crew_id) {
+    const crew = db.prepare('SELECT id FROM crews WHERE id = ?').get(s.started_crew_id);
+    if (crew) {
+      db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
+        .run(crew.id, p.id, nowIso());
+      return { session: sessionView(s, p.id), crewId: crew.id, crews: playerCrews(p.id) };
+    }
+    db.prepare('UPDATE sessions SET started_crew_id = NULL WHERE id = ?').run(s.id);
+    s = sessionByToken(s.token);
+  }
+  if (Date.now() > new Date(s.ends_at).getTime() + SESSION_START_LATE_MS) {
+    return { httpError: [400, 'This sesh ended a while ago, so it cannot be started now.'] };
+  }
+  const name = s.title.slice(0, 48).trim() || 'Quick Pickle Sesh';
+  const code = uniqueCrewJoinCode(name);
+  if (!code) return { httpError: [500, 'Could not create a join code — try again.'] };
+  const ts = nowIso();
+  const info = db.prepare(
+    "INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards) VALUES (?, ?, ?, ?, 'sesh', 1)"
+  ).run(name, code, ts, s.created_by);
+  const crewId = Number(info.lastInsertRowid);
+  const confirmed = db.prepare(
+    "SELECT player_id FROM session_signups WHERE session_id = ? AND status = 'confirmed' ORDER BY id ASC"
+  ).all(s.id);
+  for (const row of confirmed) {
+    db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
+      .run(crewId, row.player_id, ts);
+  }
+  // The organizer is always confirmed (they cannot drop out), but the
+  // caller is guaranteed a roster spot either way.
+  db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
+    .run(crewId, p.id, ts);
+  db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(crewId, p.id, 'join', `${p.name} started this Quick Pickle Sesh`, ts);
+  db.prepare('UPDATE sessions SET started_crew_id = ? WHERE id = ?').run(crewId, s.id);
+  return { session: sessionView(sessionByToken(s.token), p.id), crewId, crews: playerCrews(p.id) };
+}));
+
+/* Everything still ahead of a player: sessions they organized or signed
+   up for, until the end time passes. A cancelled session stays listed
+   until then, so the people who signed up actually see the cancellation. */
+app.get('/api/players/:id/sessions', (req, res) => {
+  const p = getPlayer(Number(req.params.id));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  const rows = db.prepare(
+    `SELECT s.* FROM sessions s
+     WHERE s.ends_at > ?
+       AND (s.created_by = ? OR EXISTS (
+         SELECT 1 FROM session_signups su WHERE su.session_id = s.id AND su.player_id = ?))
+     ORDER BY s.starts_at ASC, s.id ASC`
+  ).all(nowIso(), p.id, p.id);
+  res.json({ sessions: rows.map(s => sessionView(s, p.id)) });
+});
+
+/* Add to calendar: a plain .ics anyone with the link can download. Times
+   go out in UTC, text is escaped, long lines are folded, and the UID is
+   the session token, so re-downloading updates the same calendar event. */
+app.get('/api/sessions/:token/calendar', (req, res) => {
+  const s = sessionByToken(req.params.token);
+  if (!s) return bad(res, 404, 'That sesh link does not match a scheduled sesh.');
+  const utc = (d) => new Date(d).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const esc = (v) => String(v || '')
+    .replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
+  const fold = (line) => {
+    const out = [];
+    let cur = '';
+    for (const ch of line) {
+      if (Buffer.byteLength(cur + ch) > 73) { out.push(cur); cur = ' '; }
+      cur += ch;
+    }
+    out.push(cur);
+    return out.join('\r\n');
+  };
+  const organizer = getPlayer(s.created_by);
+  const description = [
+    s.note || '',
+    organizer ? `Organizer: ${organizer.name}` : '',
+    s.courts_reserved ? 'Courts reserved.' : '',
+    s.suggested_min !== null && s.suggested_max !== null
+      ? `Suggested ratings: ${s.suggested_min} to ${s.suggested_max}` : '',
+    `${s.spots} spots. Games logged in PPI.`,
+  ].filter(Boolean).join('\n');
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//PPI//Scheduled sesh//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${s.token}@ppbr.onrender.com`,
+    `DTSTAMP:${utc(nowIso())}`,
+    `DTSTART:${utc(s.starts_at)}`,
+    `DTEND:${utc(s.ends_at)}`,
+    `SUMMARY:${esc(s.title)}`,
+    `LOCATION:${esc(s.location)}`,
+    `DESCRIPTION:${esc(description)}`,
+    `STATUS:${s.cancelled_at ? 'CANCELLED' : 'CONFIRMED'}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].map(fold).join('\r\n') + '\r\n';
+  res.set('Content-Type', 'text/calendar; charset=utf-8');
+  res.set('Content-Disposition', 'attachment; filename="ppi-sesh.ics"');
+  res.send(ics);
 });
 
 /* ---------------- QR code ---------------- */
