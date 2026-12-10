@@ -594,14 +594,14 @@ function adminCaller(req, res) {
  * Larry asked for fresh wording on a 3–4 day cycle (Dec 9, 2026). A
  * one-off admin announcement overrides the pool until it is 3 days old. */
 const ANNOUNCEMENT_POOL = [
-  "Thanks for using PPI — your rating's climbing, your knees are not, and somehow both are my fault. Got feedback, a bug, or a brilliant 5 AM idea? Send it my way. I read every one. — Larry",
-  "🥷 A Pickle Ninja trains in silence. But feedback? Feedback he shouts from the rooftops. Tell me what's working and what's whiffing — the form's right here. — Larry",
-  "Some of you are Big Dills. Some of you are One Pickle Short. All of you have opinions. Send them in — the good, the bad, and the 'that ball was IN.' — Larry",
-  "Your belt says how many games you've survived. Your feedback says how this app survives. Drop me a note — ideas, bugs, wild suggestions welcome. — Larry",
-  "P.I.M.P. stands for Player's Improvement Measure in Points. F.E.E.D.B.A.C.K. stands for… okay, nothing. Just send some. — Larry",
-  "Nobody wants to be the L.I.M.P. Pickle. Not even this app. If something in PPI is limping, tell me and I'll get it fixed. — Larry",
-  "Thanks for being in the pilot crew. You're basically pickleball beta testers with better tans. Complaints? Compliments? Send them — I can take it. Mostly. — Larry",
-  "Got pickled 11–0? That's not a loss, that's market research. Tell me what the app should do next — the feedback form takes 30 seconds, unlike that game. — Larry",
+  "Thanks for using PPI — your rating's climbing, your knees are not, and somehow both are my fault. Got feedback, a bug, or a brilliant 5 AM idea? Send it my way. I read every one.",
+  "🥷 A Pickle Ninja trains in silence. But feedback? Feedback he shouts from the rooftops. Tell me what's working and what's whiffing — the form's right here.",
+  "Some of you are Big Dills. Some of you are One Pickle Short. All of you have opinions. Send them in — the good, the bad, and the 'that ball was IN.'",
+  "Your belt says how many games you've survived. Your feedback says how this app survives. Drop me a note — ideas, bugs, wild suggestions welcome.",
+  "P.I.M.P. stands for Player's Improvement Measure in Points. F.E.E.D.B.A.C.K. stands for… okay, nothing. Just send some.",
+  "Nobody wants to be the L.I.M.P. Pickle. Not even this app. If something in PPI is limping, tell me and I'll get it fixed.",
+  "Thanks for being in the pilot crew. You're basically pickleball beta testers with better tans. Complaints? Compliments? Send them — I can take it. Mostly.",
+  "Got pickled 11–0? That's not a loss, that's market research. Tell me what the app should do next — the feedback form takes 30 seconds, unlike that game.",
 ];
 const ANNOUNCE_ROTATE_MS = 3 * 86400000;
 
