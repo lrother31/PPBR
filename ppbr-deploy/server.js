@@ -572,6 +572,82 @@ app.post('/api/admin/set-phone', (req, res) => {
   res.json({ ok: true, player: publicPlayer(getPlayer(target.id)) });
 });
 
+/* ---------------- announcement + feedback (Larry, Dec 9, 2026) --------
+ * One announcement at a time on everyone's Home screen, with a feedback
+ * form attached. Posting a new announcement (phone-gated, like the other
+ * admin endpoints) replaces the old one and shows for everyone again;
+ * a dismissal rests 4 days client-side, then the banner returns as a
+ * gentle reminder. Feedback is readable only through the gated list. */
+function adminCaller(req, res) {
+  const { playerId, phone } = req.body || {};
+  const caller = getPlayer(Number(playerId));
+  if (!caller || caller.removed_at) { bad(res, 404, 'Player not found.'); return null; }
+  if (!caller.phone || phoneDigits(caller.phone) !== phoneDigits(phone)) {
+    bad(res, 403, 'Phone number does not match that player card.');
+    return null;
+  }
+  return caller;
+}
+
+/* The banner copy ROTATES every 3 days through this pool — always
+ * funny, always on-theme (pickles, ninjas, belts, the daily awards).
+ * Larry asked for fresh wording on a 3–4 day cycle (Dec 9, 2026). A
+ * one-off admin announcement overrides the pool until it is 3 days old. */
+const ANNOUNCEMENT_POOL = [
+  "Thanks for using PPI — your rating's climbing, your knees are not, and somehow both are my fault. Got feedback, a bug, or a brilliant 5 AM idea? Send it my way. I read every one. — Larry",
+  "🥷 A Pickle Ninja trains in silence. But feedback? Feedback he shouts from the rooftops. Tell me what's working and what's whiffing — the form's right here. — Larry",
+  "Some of you are Big Dills. Some of you are One Pickle Short. All of you have opinions. Send them in — the good, the bad, and the 'that ball was IN.' — Larry",
+  "Your belt says how many games you've survived. Your feedback says how this app survives. Drop me a note — ideas, bugs, wild suggestions welcome. — Larry",
+  "P.I.M.P. stands for Player's Improvement Measure in Points. F.E.E.D.B.A.C.K. stands for… okay, nothing. Just send some. — Larry",
+  "Nobody wants to be the L.I.M.P. Pickle. Not even this app. If something in PPI is limping, tell me and I'll get it fixed. — Larry",
+  "Thanks for being in the pilot crew. You're basically pickleball beta testers with better tans. Complaints? Compliments? Send them — I can take it. Mostly. — Larry",
+  "Got pickled 11–0? That's not a loss, that's market research. Tell me what the app should do next — the feedback form takes 30 seconds, unlike that game. — Larry",
+];
+const ANNOUNCE_ROTATE_MS = 3 * 86400000;
+
+app.get('/api/announcement', (req, res) => {
+  const row = db.prepare('SELECT id, text, created_at FROM announcements ORDER BY id DESC LIMIT 1').get();
+  if (row && Date.now() - new Date(row.created_at).getTime() < ANNOUNCE_ROTATE_MS) {
+    return res.json({ announcement: { id: row.id, text: row.text } });
+  }
+  const block = Math.floor(Date.now() / ANNOUNCE_ROTATE_MS);
+  res.json({ announcement: { id: 'rot-' + block, text: ANNOUNCEMENT_POOL[block % ANNOUNCEMENT_POOL.length] } });
+});
+
+app.post('/api/admin/announcement', (req, res) => {
+  const caller = adminCaller(req, res);
+  if (!caller) return;
+  const text = String((req.body || {}).text || '').trim();
+  if (!text) return bad(res, 400, 'Announcement text is required.');
+  if (text.length > 500) return bad(res, 400, 'Keep the announcement under 500 characters.');
+  const info = db.prepare('INSERT INTO announcements (text, created_at) VALUES (?, ?)')
+    .run(text, new Date().toISOString());
+  res.json({ ok: true, announcement: { id: Number(info.lastInsertRowid), text } });
+});
+
+app.post('/api/feedback', (req, res) => {
+  const { playerId, name, message } = req.body || {};
+  const p = getPlayer(Number(playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  const msg = String(message || '').trim();
+  if (!msg) return bad(res, 400, 'Write a little something first.');
+  if (msg.length > 2000) return bad(res, 400, 'Keep feedback under 2000 characters.');
+  const nm = String(name || '').trim().slice(0, 80) || null;
+  db.prepare('INSERT INTO feedback (player_id, name, message, created_at) VALUES (?, ?, ?, ?)')
+    .run(p.id, nm, msg, new Date().toISOString());
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/feedback-list', (req, res) => {
+  const caller = adminCaller(req, res);
+  if (!caller) return;
+  const rows = db.prepare(
+    `SELECT f.id, f.name, f.message, f.created_at, p.name AS player_name
+     FROM feedback f LEFT JOIN players p ON p.id = f.player_id
+     ORDER BY f.id DESC LIMIT 100`).all();
+  res.json({ feedback: rows });
+});
+
 /* ---------------- crew join / roster ---------------- */
 
 /* A player's crews, with kind (crew | sesh), creator and member count —
