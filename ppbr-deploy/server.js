@@ -1581,24 +1581,10 @@ app.post('/api/sessions', (req, res) => {
     return bad(res, 400, 'Courts reserved must be true or false.');
   }
 
-  const hasMin = !(body.suggestedMin === undefined || body.suggestedMin === null || body.suggestedMin === '');
-  const hasMax = !(body.suggestedMax === undefined || body.suggestedMax === null || body.suggestedMax === '');
-  if (hasMin !== hasMax) {
-    return bad(res, 400, 'Give both a low and a high suggested rating, or leave both blank.');
-  }
-  let suggestedMin = null, suggestedMax = null;
-  if (hasMin) {
-    suggestedMin = Number(body.suggestedMin);
-    suggestedMax = Number(body.suggestedMax);
-    if (!validDupr(suggestedMin) || !validDupr(suggestedMax)) {
-      return bad(res, 400, 'Suggested ratings must be numbers between 1 and 8.5.');
-    }
-    if (suggestedMin > suggestedMax) {
-      return bad(res, 400, 'The low suggested rating has to be at or below the high one.');
-    }
-    suggestedMin = round3(suggestedMin);
-    suggestedMax = round3(suggestedMax);
-  }
+  // Recommended/suggested PPI range removed (Larry, Dec 10, 2026): the
+  // columns stay dormant for old rows, but new sessions never set them,
+  // whatever a stale client sends.
+  const suggestedMin = null, suggestedMax = null;
 
   let crewId = null;
   if (!(body.crewId === undefined || body.crewId === null || body.crewId === '')) {
@@ -1796,8 +1782,6 @@ app.get('/api/sessions/:token/calendar', (req, res) => {
     s.note || '',
     organizer ? `Organizer: ${organizer.name}` : '',
     s.courts_reserved ? 'Courts reserved.' : '',
-    s.suggested_min !== null && s.suggested_max !== null
-      ? `Suggested ratings: ${s.suggested_min} to ${s.suggested_max}` : '',
     `${s.spots} spots. Games logged in PPI.`,
   ].filter(Boolean).join('\n');
   const ics = [
