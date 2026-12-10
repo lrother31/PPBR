@@ -47,8 +47,11 @@ function trendFor(player, days) {
 }
 
 /* Lifetime stats from counted games only (voided games never count),
-   across every crew — one PPBR, one stat line: record, win %, point
-   differential, current streak, pickles dealt/eaten, best partner. */
+   across every crew — one PPBR, one stat line: record, win %, average
+   point differential per game, underdog wins, current streak, pickles
+   dealt/eaten, best partner. (PF/PA totals stay in the payload but the
+   card no longer shows them — Larry, Dec 9, 2026: the totals clutter
+   the card as they grow; the per-game average is the useful number.) */
 function statsFor(playerId) {
   const games = db.prepare(
     "SELECT id, a1, a2, b1, b2, score_a, score_b FROM games WHERE status = 'counted' AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?) ORDER BY id ASC"
@@ -79,6 +82,30 @@ function statsFor(playerId) {
     for (let i = results.length - 1; i >= 0 && results[i] === last; i--) n++;
     streak = { type: last, count: n };
   }
+  /* Underdog wins: games won when your team's average PPI going in was
+     lower than the other team's. Pre-game ratings come from each game's
+     rating_history rows (ppbr_before) — exact, even after a recompute
+     rebuilds the history. A game with any rating missing is skipped. */
+  let underdogWins = 0;
+  if (games.length) {
+    const ids = games.map(g => g.id);
+    const rows = db.prepare(
+      `SELECT game_id, player_id, ppbr_before FROM rating_history WHERE type = 'game' AND ppbr_before IS NOT NULL AND game_id IN (${ids.map(() => '?').join(',')})`
+    ).all(...ids);
+    const pre = new Map();
+    for (const r of rows) pre.set(r.game_id + ':' + r.player_id, r.ppbr_before);
+    for (const g of games) {
+      const onA = g.a1 === playerId || g.a2 === playerId;
+      const won = (onA ? g.score_a : g.score_b) > (onA ? g.score_b : g.score_a);
+      if (!won) continue;
+      const mateId = g.a1 === playerId ? g.a2 : g.a2 === playerId ? g.a1 : g.b1 === playerId ? g.b2 : g.b1;
+      const oppIds = onA ? [g.b1, g.b2] : [g.a1, g.a2];
+      const mine = [pre.get(g.id + ':' + playerId), pre.get(g.id + ':' + mateId)];
+      const theirs = [pre.get(g.id + ':' + oppIds[0]), pre.get(g.id + ':' + oppIds[1])];
+      if (mine.includes(undefined) || theirs.includes(undefined)) continue;
+      if ((mine[0] + mine[1]) / 2 < (theirs[0] + theirs[1]) / 2) underdogWins++;
+    }
+  }
   /* Best partner: most wins together; ties broken by the better record
      together (win %), then by the most recent game together. */
   let bestCand = null;
@@ -100,6 +127,8 @@ function statsFor(playerId) {
     games: total, wins, losses: total - wins,
     winPct: total ? round3(wins / total) : 0,
     pointsFor: ptsFor, pointsAgainst: ptsAgainst, pointDiff: ptsFor - ptsAgainst,
+    avgPointDiff: total ? Math.round(((ptsFor - ptsAgainst) / total) * 10) / 10 : 0,
+    underdogWins,
     streak, picklesDealt, picklesEaten, bestPartner,
   };
 }
