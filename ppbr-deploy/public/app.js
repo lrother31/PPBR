@@ -50,22 +50,88 @@ function updateInstallBtn() {
 function detectInstallContext(ua = navigator.userAgent, maxTouchPoints = navigator.maxTouchPoints || 0) {
   const s = String(ua || '');
   const isiOS = /iPhone|iPad|iPod/i.test(s) || (/Macintosh/i.test(s) && maxTouchPoints > 1);
-  const versionMatch = s.match(/(?:CPU (?:iPhone )?OS|iPhone OS|OS) (\d+)[_.]/i) || s.match(/Version\/(\d+)/i);
+  const versionMatch = s.match(/(?:CPU (?:iPhone )?OS|iPhone OS|OS) (\d+)[_.](\d+)/i)
+    || s.match(/(?:CPU (?:iPhone )?OS|iPhone OS|OS) (\d+)/i)
+    || s.match(/Version\/(\d+)(?:\.(\d+))?/i);
   const iosVersion = isiOS && versionMatch ? Number(versionMatch[1]) : null;
-  if (!isiOS) return { platform: /Android/i.test(s) ? 'android' : 'other', browser: 'other', iosVersion: null };
+  const iosVersionLabel = iosVersion
+    ? (versionMatch[2] && Number(versionMatch[2]) ? `${iosVersion}.${Number(versionMatch[2])}` : String(iosVersion))
+    : null;
 
+  if (!isiOS) {
+    const browser = /SamsungBrowser/i.test(s) ? 'samsung'
+      : /EdgA?\/|Edg\//i.test(s) ? 'edge'
+      : /OPR\/|Opera/i.test(s) ? 'opera'
+      : /Firefox\/|FxiOS/i.test(s) ? 'firefox'
+      : /Chrome\/|Chromium\//i.test(s) ? 'chrome'
+      : /Safari\//i.test(s) ? 'safari' : 'other';
+    if (/Android/i.test(s)) {
+      /* Only name a model the UA actually gives us. Chrome's reduced UA
+         says "Android 10; K" on almost everything — K is a placeholder and
+         that 10 is frozen, so neither is shown. */
+      const m = s.match(/Android (\d+)(?:\.\d+)?;\s*([^;)]+?)(?:\s+Build\/[^;)]*)?[;)]/i);
+      let model = m ? m[2].trim() : '';
+      if (/^(K|Mobile|wv|en[-_].*)$/i.test(model)) model = '';
+      return { platform: 'android', browser, iosVersion: null, iosVersionLabel: null,
+        device: 'Android phone', model: model || null,
+        androidVersion: model && m ? m[1] : null };
+    }
+    const device = /CrOS/i.test(s) ? 'Chromebook'
+      : /Windows/i.test(s) ? 'Windows computer'
+      : /Macintosh|Mac OS X/i.test(s) ? 'Mac'
+      : /Linux/i.test(s) ? 'Linux computer' : null;
+    return { platform: 'other', browser, iosVersion: null, iosVersionLabel: null, device, model: null };
+  }
+
+  /* Apple does not put the exact model (iPhone 11 vs 15) in the Safari UA,
+     and screen size cannot tell them apart reliably — so we name what we
+     truly know: iPhone/iPad, the iOS version, and the browser. */
+  const device = /iPad/i.test(s) || /Macintosh/i.test(s) ? 'iPad'
+    : /iPod/i.test(s) ? 'iPod' : 'iPhone';
+  const base = { platform: 'ios', iosVersion, iosVersionLabel, device, model: null };
   const known = [
     ['chrome', /CriOS/i], ['firefox', /FxiOS/i], ['edge', /EdgiOS/i],
     ['opera', /OPiOS|OPT\//i], ['duckduckgo', /DuckDuckGo/i],
     ['brave', /Brave/i], ['yandex', /YaBrowser/i],
   ].find(([, re]) => re.test(s));
   const inAppToken = /\b(FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|WhatsApp|Snapchat|TikTok|musical_ly|Twitter|GSA)\b|Line\//i.test(s);
-  if (inAppToken) return { platform: 'ios', browser: 'inapp', iosVersion };
-  if (known) return { platform: 'ios', browser: known[0], iosVersion };
+  if (inAppToken) return { ...base, browser: 'inapp' };
+  if (known) return { ...base, browser: known[0] };
   // A real Safari UA carries both Version/ and Safari/. A bare WKWebView
   // inside another app usually drops one or both.
-  if (!/Safari\//i.test(s) || !/Version\//i.test(s)) return { platform: 'ios', browser: 'inapp', iosVersion };
-  return { platform: 'ios', browser: 'safari', iosVersion };
+  if (!/Safari\//i.test(s) || !/Version\//i.test(s)) return { ...base, browser: 'inapp' };
+  return { ...base, browser: 'safari' };
+}
+
+const INSTALL_BROWSER_NAMES = {
+  safari: 'Safari', chrome: 'Chrome', firefox: 'Firefox', edge: 'Edge',
+  opera: 'Opera', duckduckgo: 'DuckDuckGo', brave: 'Brave', yandex: 'Yandex',
+  samsung: 'Samsung Internet',
+};
+
+/* Larry, Dec 10, 2026: nobody should have to pick their device. The modal
+   says what we detected, then shows only that device's steps. */
+function installDetectedLabel(ctx) {
+  const browserName = INSTALL_BROWSER_NAMES[ctx.browser];
+  if (ctx.platform === 'ios') {
+    const os = ctx.device === 'iPad' ? 'iPadOS' : 'iOS';
+    const version = ctx.iosVersionLabel ? ` with ${os} ${ctx.iosVersionLabel}` : '';
+    const where = ctx.browser === 'inapp' ? " in another app's built-in browser"
+      : browserName ? ` in ${browserName}` : '';
+    return `You're on an ${ctx.device}${version}${where} — here are your steps.`;
+  }
+  if (ctx.platform === 'android') {
+    const model = ctx.model ? ` (${ctx.model})` : '';
+    const version = ctx.androidVersion ? ` with Android ${ctx.androidVersion}` : '';
+    const where = browserName ? ` in ${browserName}` : '';
+    return `You're on an Android phone${model}${version}${where} — here are your steps.`;
+  }
+  if (ctx.device) {
+    const article = /^[aeiou]/i.test(ctx.device) ? 'an' : 'a';
+    const where = browserName ? ` in ${browserName}` : '';
+    return `You're on ${article} ${ctx.device}${where} — here are your steps.`;
+  }
+  return 'Here are the steps for this device.';
 }
 
 const INSTALL_ICONS = {
@@ -129,8 +195,19 @@ function installWalkthroughFor(ctx) {
   };
 }
 
-function openInstallWalkthrough(ctx = detectInstallContext()) {
+function openInstallWalkthrough(ctx) {
+  const supplied = !!ctx;
+  if (!ctx) ctx = detectInstallContext();
   const guide = installWalkthroughFor(ctx);
+  $('install-detected').textContent = installDetectedLabel(ctx);
+  /* Android Chrome's reduced UA hides the model; UA Client Hints may give
+     the real one. Only ever fills in a model the browser itself reports. */
+  if (!supplied && ctx.platform === 'android' && !ctx.model
+      && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['model']).then((h) => {
+      if (h && h.model) { ctx.model = h.model; $('install-detected').textContent = installDetectedLabel(ctx); }
+    }).catch(() => {});
+  }
   $('install-intro').textContent = guide.intro;
   $('install-copy-wrap').classList.toggle('hidden', !guide.copy);
   $('install-copy-status').textContent = '';
@@ -160,7 +237,8 @@ function openInstallWalkthrough(ctx = detectInstallContext()) {
   trouble.textContent = guide.trouble;
   trouble.classList.toggle('hidden', !guide.trouble);
   $('install-modal').classList.remove('hidden');
-  $('btn-install-done').focus();
+  document.querySelector('.install-card').scrollTop = 0;
+  $('btn-install-done').focus({ preventScroll: true });
 }
 function closeInstallWalkthrough() { $('install-modal').classList.add('hidden'); }
 

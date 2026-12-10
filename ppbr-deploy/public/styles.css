@@ -304,6 +304,11 @@ button, .tile { touch-action: manipulation; }
   border: none; border-radius: 50%; background: #f2f7f3; color: var(--ink);
   font-size: 26px; line-height: 1; cursor: pointer;
 }
+.install-detected {
+  font-size: 17.5px; line-height: 1.4; font-weight: 800; color: var(--green-dark);
+  background: #e7f3ea; border: 1.5px solid #cfe0d4; border-radius: 12px;
+  padding: 11px 13px; margin: 8px 0 10px;
+}
 .install-intro { font-size: 17px; line-height: 1.45; color: var(--muted); margin: 6px 0 13px; }
 .install-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .install-step {
