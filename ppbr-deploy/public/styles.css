@@ -186,6 +186,10 @@ button, .tile { touch-action: manipulation; }
 .partner-section { background: #eefaf2; border: 2px solid var(--green); }
 .opp-section { background: #fdf0f0; border: 2px solid var(--red); }
 .slot { font-size: 14px; margin-bottom: 10px; min-height: 20px; }
+.slot.tiles-slot { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.slot.tiles-slot .tile { flex: 0 0 104px; }
+.slot.tiles-slot .slot-hint { font-size: 14px; }
+.tile.static { cursor: default; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
 .tile {
   background: #fff; border: 2px solid #d7e2da; border-radius: 12px; padding: 10px 6px 8px;

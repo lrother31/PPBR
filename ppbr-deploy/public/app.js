@@ -585,6 +585,22 @@ function qTileFor(p, role, labels) {
   return b;
 }
 
+/* A picked player's tile, shown inside the green/red team box. The
+ * partner and opponent slot tiles tap to unpick (same toggle as the
+ * search-result tiles); your own tile is fixed — you're always in. */
+function qSlotTile(p, kind, labels, oppIndex) {
+  const b = document.createElement('button');
+  b.className = 'tile';
+  let badge = '';
+  if (kind === 'you') { b.classList.add('selected-partner', 'static'); badge = '<span class="badge role-partner">YOU</span>'; }
+  if (kind === 'partner') { b.classList.add('selected-partner'); badge = '<span class="badge role-partner">PARTNER</span>'; }
+  if (kind === 'opp') { b.classList.add('selected-opp'); badge = `<span class="badge role-opp">OPPONENT ${oppIndex + 1}</span>`; }
+  b.innerHTML = `${avatarHtml(p)}<div class="tile-name">${labels.get(p.id) || p.firstName}</div><div class="tile-ppbr">PPI ${fmt(p.ppbr)}</div>${badge}`;
+  if (kind === 'partner') b.onclick = () => pickQuickPlayer(p.id, 'partner');
+  if (kind === 'opp') b.onclick = () => pickQuickPlayer(p.id, 'opp');
+  return b;
+}
+
 function pickQuickPlayer(id, role) {
   if (role === 'partner') {
     if (qPicks.partner === id) qPicks.partner = null;
@@ -601,17 +617,34 @@ function pickQuickPlayer(id, role) {
 
 function renderQuickFlow() {
   const ps = $('qg-partner-slot'), os = $('qg-opp-slot');
-  const partnerP = qKnown.get(qPicks.partner);
-  if (qPicks.partner && partnerP) {
-    ps.innerHTML = `<strong>${partnerP.name}</strong> — PPI ${fmt(partnerP.ppbr)} <span class="badge role-partner">YOUR PARTNER</span>`;
-  } else ps.textContent = 'No partner picked yet — search below and tap their tile.';
-  if (qPicks.opps.length) {
-    const names = qPicks.opps.map(id => {
-      const p = qKnown.get(id);
-      return p ? `<strong>${p.name}</strong> — PPI ${fmt(p.ppbr)}` : 'Picked player';
-    });
-    os.innerHTML = names.join(' & ') + ' <span class="badge role-opp">OPPONENTS</span>';
-  } else os.textContent = 'No opponents picked yet — search below and tap two tiles.';
+  // Green box (Larry, Dec 9, 2026): your own tile always sits in the
+  // first spot; your partner's tile lands right next to it once picked,
+  // so the box shows your whole team as tiles.
+  ps.innerHTML = '';
+  const partnerP = qPicks.partner ? qKnown.get(qPicks.partner) : null;
+  const teamLabels = tileLabels(partnerP ? [me, partnerP] : [me]);
+  ps.appendChild(qSlotTile(me, 'you', teamLabels));
+  if (partnerP) ps.appendChild(qSlotTile(partnerP, 'partner', teamLabels));
+  else {
+    const hint = document.createElement('span');
+    hint.className = 'slot-hint muted';
+    hint.textContent = 'Search below and tap your partner — their tile lands here, next to yours.';
+    ps.appendChild(hint);
+  }
+  // Red box (Larry, Dec 9, 2026): a picked opponent's tile STAYS in the
+  // box while you search for the second opponent — both tiles visible.
+  os.innerHTML = '';
+  const oppPs = qPicks.opps.map(id => qKnown.get(id)).filter(Boolean);
+  const oppLabels = tileLabels(oppPs);
+  oppPs.forEach((p, i) => os.appendChild(qSlotTile(p, 'opp', oppLabels, i)));
+  if (oppPs.length < 2) {
+    const hint = document.createElement('span');
+    hint.className = 'slot-hint muted';
+    hint.textContent = oppPs.length === 0
+      ? 'Search below and tap two opponents — their tiles stay here.'
+      : 'One more — search below for your second opponent.';
+    os.appendChild(hint);
+  }
   const renderInto = (boxId, results, role) => {
     const box = $(boxId);
     box.innerHTML = '';
