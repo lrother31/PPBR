@@ -116,6 +116,15 @@ function beltMiniHtml(p) {
   const b = beltFor(p.gamesPlayed);
   return `<div class="belt-mini" title="${b.name} — ${p.gamesPlayed} games logged">${ninjaSvg(b, 26)}</div>`;
 }
+/* Tapping the ninja badge on a player card jumps straight to the belt
+   ladder in the explainer (Larry's ask, Dec 9, 2026). */
+function openBelts() {
+  switchView('explainer');
+  requestAnimationFrame(() => {
+    const el = $('belts-heading');
+    if (el) el.scrollIntoView({ block: 'start' });
+  });
+}
 let selectedCrewId = Number(localStorage.getItem('ppbr_crew_id')) || null;
 function currentCrew() { return myCrews.find(c => c.id === selectedCrewId) || myCrews[0] || null; }
 async function selectCrew(id) {
@@ -1550,6 +1559,8 @@ function wireEvents() {
   $('btn-back-crew').addEventListener('click', () => switchView(playerBackView));
 
   $('btn-explainer').addEventListener('click', () => switchView('explainer'));
+  $('my-belt').addEventListener('click', openBelts);
+  $('pv-belt').addEventListener('click', openBelts);
   $('btn-explainer-back').addEventListener('click', () => switchView('home'));
   $('btn-why').addEventListener('click', () => switchView('why'));
   $('btn-why-back').addEventListener('click', () => switchView('home'));

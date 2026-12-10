@@ -111,7 +111,7 @@ button, .tile { touch-action: manipulation; }
 .mycard-top { display: flex; align-items: center; gap: 14px; }
 
 /* Pickle Ninja belt badge (top-right corner of the player cards) */
-.belt-badge { flex: none; margin-left: auto; width: 78px; text-align: center; }
+.belt-badge { flex: none; margin-left: auto; width: 78px; text-align: center; cursor: pointer; }
 .belt-name { font-size: 10px; font-weight: 800; letter-spacing: .05em; margin-top: 2px; }
 .belt-games { font-size: 9.5px; color: var(--muted); }
 .belt-mini { flex: none; text-align: center; }
