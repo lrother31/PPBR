@@ -118,6 +118,50 @@ CREATE TABLE IF NOT EXISTS feedback (
   message    TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Scheduled session sign-up (Larry, Dec 10, 2026): a future sesh with a
+-- fixed number of spots, shared by a long random token link. The creator
+-- is auto-confirmed; once the spots fill, later sign-ups waitlist in order
+-- and are promoted automatically when a confirmed player drops out. On
+-- game day the session converts (once) into a Quick Pickle Sesh crew —
+-- started_crew_id — carrying the confirmed players. crew_id optionally
+-- ties the session to a standing crew the creator belongs to. Both crew
+-- links are nulled out when that crew is deleted, so a session never
+-- blocks a crew deletion. Times are stored as UTC ISO strings; timezone
+-- is the creator's IANA zone, kept for display.
+CREATE TABLE IF NOT EXISTS sessions (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  token           TEXT NOT NULL UNIQUE,
+  title           TEXT NOT NULL,
+  location        TEXT NOT NULL,
+  note            TEXT,
+  starts_at       TEXT NOT NULL,
+  ends_at         TEXT NOT NULL,
+  timezone        TEXT NOT NULL,
+  spots           INTEGER NOT NULL,
+  courts_reserved INTEGER NOT NULL DEFAULT 0,
+  suggested_min   REAL,
+  suggested_max   REAL,
+  crew_id         INTEGER REFERENCES crews(id),
+  created_by      INTEGER NOT NULL REFERENCES players(id),
+  cancelled_at    TEXT,
+  started_crew_id INTEGER REFERENCES crews(id),
+  created_at      TEXT NOT NULL
+);
+
+-- One row per player per session. The autoincrement id IS the sign-up
+-- order: confirmed players list in id order, and the earliest waitlisted
+-- id is the next one promoted when a spot opens.
+CREATE TABLE IF NOT EXISTS session_signups (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES sessions(id),
+  player_id  INTEGER NOT NULL REFERENCES players(id),
+  status     TEXT NOT NULL CHECK (status IN ('confirmed', 'waitlisted')),
+  created_at TEXT NOT NULL,
+  UNIQUE (session_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS idx_session_signups_session ON session_signups (session_id, status, id);
+CREATE INDEX IF NOT EXISTS idx_session_signups_player ON session_signups (player_id);
 `);
 
 // --- Migration: players.removed_at (self-removal tombstone) for DBs created earlier. ---
@@ -139,10 +183,11 @@ if (!crewCols.includes('ended_at')) {
   db.exec('ALTER TABLE crews ADD COLUMN ended_at TEXT');
 }
 
-// --- Migration: daily-awards visibility. The crew-level choice is set when a
-// regular crew is created (and can be changed later by its creator); the
-// member-level choice lets each person hide the same cards on their own
-// screen. Both default ON, so every existing crew and membership is
+// --- Migration: awards visibility. The group-level choice is set when a
+// regular crew or Quick Pickle Sesh is created (and can be changed later by
+// its creator); the member-level choice lets each person hide the same
+// awards on their own screen. Both default ON, so every existing crew,
+// sesh, and membership is
 // unchanged. These columns control display only — games and award data are
 // always kept and computed. ---
 if (!crewCols.includes('show_awards')) {
