@@ -653,8 +653,12 @@ function renderQuickFlow() {
     const labels = tileLabels(results);
     for (const p of results) box.appendChild(qTileFor(p, role, labels));
   };
-  renderInto('qg-partner-results', qPartnerResults, 'partner');
-  renderInto('qg-opp-results', qOppResults, 'opp');
+  // Once someone is picked, their tile leaves the search results —
+  // they're up in the team box now, no duplicate third tile (Larry,
+  // Dec 9, 2026). The partner step is done once a partner is picked, so
+  // its results clear entirely; unpick from the box tile and they return.
+  renderInto('qg-partner-results', qPicks.partner ? [] : qPartnerResults, 'partner');
+  renderInto('qg-opp-results', qPicks.opps.length >= 2 ? [] : qOppResults.filter(p => !qPicks.opps.includes(p.id)), 'opp');
 }
 
 async function runQuickSearch(role) {
