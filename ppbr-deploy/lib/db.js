@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS crews (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL,
   join_code  TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  show_awards INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS players (
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS crew_members (
   crew_id   INTEGER NOT NULL REFERENCES crews(id),
   player_id INTEGER NOT NULL REFERENCES players(id),
   joined_at TEXT NOT NULL,
+  show_awards INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (crew_id, player_id)
 );
 
@@ -135,6 +137,20 @@ if (!crewCols.includes('kind')) {
 }
 if (!crewCols.includes('ended_at')) {
   db.exec('ALTER TABLE crews ADD COLUMN ended_at TEXT');
+}
+
+// --- Migration: daily-awards visibility. The crew-level choice is set when a
+// regular crew is created (and can be changed later by its creator); the
+// member-level choice lets each person hide the same cards on their own
+// screen. Both default ON, so every existing crew and membership is
+// unchanged. These columns control display only — games and award data are
+// always kept and computed. ---
+if (!crewCols.includes('show_awards')) {
+  db.exec('ALTER TABLE crews ADD COLUMN show_awards INTEGER NOT NULL DEFAULT 1');
+}
+const crewMemberCols = db.prepare('PRAGMA table_info(crew_members)').all().map(c => c.name);
+if (!crewMemberCols.includes('show_awards')) {
+  db.exec('ALTER TABLE crew_members ADD COLUMN show_awards INTEGER NOT NULL DEFAULT 1');
 }
 
 // --- Migration: games.crew_id must allow NULL for crew-less "quick games"
