@@ -42,7 +42,7 @@ function updateInstallBtn() {
   if (b) b.classList.toggle('hidden', isStandalone());
 }
 
-const DISCLAIMER_SHORT = 'PPI is unofficial — games logged here never affect any official rating.';
+const DISCLAIMER_SHORT = 'PPI is the rating system built for pickup pickleball — games logged here never affect any other rating.';
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -1627,7 +1627,7 @@ function wireEvents() {
     const url = `${location.origin}/join`;
     const text =
       `Join me on PPI — the Pickup Pickleball Index! Tap the link, create your player card, and you're in. ` +
-      `No crew needed to sign up — crews can come later. PPI is unofficial: games here never affect any official rating — your rating is only your starting number.`;
+      `No crew needed to sign up — crews can come later. PPI is the rating system built for pickup pickleball. Games logged here don't affect any other rating — your rating is only your starting number.`;
     shareText(text, url);
   });
 
@@ -1723,7 +1723,7 @@ function wireEvents() {
     const url = joinUrl(crew.joinCode);
     const text =
       `Join my PPI crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
-      `PPI is the unofficial Pickup Pickleball Index: games here never affect any official rating — your rating is only your starting number.`;
+      `PPI is the rating system built for pickup pickleball. Games logged here don't affect any other rating — your rating is only your starting number.`;
     shareText(text, url);
   });
 
