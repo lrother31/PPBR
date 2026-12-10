@@ -145,10 +145,13 @@ button, .tile { touch-action: manipulation; }
 }
 .my-name { font-size: 22px; font-weight: 800; }
 .rating-row { display: flex; gap: 12px; margin-top: 14px; }
-.rating-box { flex: 1; background: #f2f7f3; border-radius: 12px; padding: 10px; text-align: center; }
+.rating-box { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #f2f7f3; border-radius: 12px; padding: 10px 6px; text-align: center; }
 .rating-label { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
 .rating-big { font-size: 34px; font-weight: 800; color: var(--green-dark); }
-#my-ppbr, #pv-ppbr { font-size: 48px; line-height: 1.08; letter-spacing: -1px; }
+/* The PPI is the headline number: as big as a five-character score can
+   safely get at phone width, centered in its box (the self-reported box
+   carries an extra date line, so both boxes center vertically). */
+#my-ppbr, #pv-ppbr { font-size: clamp(50px, calc(16vw - 7px), 62px); line-height: 1.02; letter-spacing: -2px; white-space: nowrap; }
 .rating-big.dim { color: #7a8a7f; }
 .trend-row { display: flex; gap: 12px; margin-top: 10px; }
 .trend-box { flex: 1; text-align: center; font-weight: 700; font-size: 15px; }
