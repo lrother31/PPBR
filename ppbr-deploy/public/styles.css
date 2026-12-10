@@ -148,6 +148,7 @@ button, .tile { touch-action: manipulation; }
 .rating-box { flex: 1; background: #f2f7f3; border-radius: 12px; padding: 10px; text-align: center; }
 .rating-label { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
 .rating-big { font-size: 34px; font-weight: 800; color: var(--green-dark); }
+#my-ppbr, #pv-ppbr { font-size: 48px; line-height: 1.08; letter-spacing: -1px; }
 .rating-big.dim { color: #7a8a7f; }
 .trend-row { display: flex; gap: 12px; margin-top: 10px; }
 .trend-box { flex: 1; text-align: center; font-weight: 700; font-size: 15px; }
