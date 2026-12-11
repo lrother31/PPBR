@@ -1783,6 +1783,24 @@ async function shareText(text, url) {
   } catch { toast('Copy this: ' + (url || text)); }
 }
 
+/* Share a link ALONE — no title, no text (Larry, Dec 10, 2026): a sesh
+   invite should land in a text thread as just the preview picture, not
+   a message plus a link. iMessage may still show a small title/domain
+   under the image, and Android/other apps vary. */
+async function shareUrlOnly(url) {
+  if (navigator.share) {
+    try { await navigator.share({ url }); return; }
+    catch (e) {
+      if (e && e.name === 'AbortError') return; // they changed their mind
+      /* share failed — fall through to copy */
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Invite link copied.');
+  } catch { toast('Copy this: ' + url); }
+}
+
 /* ================= SCHEDULED SESH SIGN-UP =================
  * Plan a sesh, share /sesh/:token, first come first served with a
  * waitlist. Spots are REAL-TIME: every open fetches fresh, the open
@@ -2115,8 +2133,7 @@ function sessionButton(what) {
   if (!s) return;
   if (what === 'home') { switchView('home'); return; }
   if (what === 'share') {
-    shareText(`You're invited: ${sessTitle(s)} — ${fmtSessionWhen(s)}${s.location ? ` at ${s.location}` : ''}. Tap to see who's in and grab a spot:`,
-      `${location.origin}/sesh/${encodeURIComponent(s.token)}`);
+    shareUrlOnly(`${location.origin}/sesh/${encodeURIComponent(s.token)}`);
     return;
   }
   if (what === 'copy') {
@@ -2450,11 +2467,7 @@ function wireEvents() {
     catch { $('dir-invite-msg').textContent = url; }
   });
   $('btn-share-join').addEventListener('click', () => {
-    const url = `${location.origin}/join`;
-    const text =
-      `Join me on PPI — the Pickup Pickleball Index! Tap the link, create your player card, and you're in. ` +
-      `No crew needed to sign up — crews can come later. PPI is the rating system built for pickup pickleball. Games logged here don't affect any other rating — your rating is only your starting number.`;
-    shareText(text, url);
+    shareUrlOnly(`${location.origin}/join`);
   });
 
   updateInstallBtn();
@@ -2559,11 +2572,7 @@ function wireEvents() {
   });
   $('btn-share-invite').addEventListener('click', () => {
     const crew = currentCrew(); if (!crew) return;
-    const url = joinUrl(crew.joinCode);
-    const text =
-      `Join my PPI crew — ${crew.name}! Tap the link, create your player card, and you're in instantly (code ${crew.joinCode}). ` +
-      `PPI is the rating system built for pickup pickleball. Games logged here don't affect any other rating — your rating is only your starting number.`;
-    shareText(text, url);
+    shareUrlOnly(joinUrl(crew.joinCode));
   });
 
   document.querySelectorAll('input[name="new-crew-kind"]').forEach(radio => {
