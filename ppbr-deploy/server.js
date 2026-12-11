@@ -296,6 +296,7 @@ app.delete('/api/players/:id', (req, res) => {
     // "Former player" like past games do), but a removed card is never
     // dealt into a new round.
     db.prepare('UPDATE format_attendees SET active = 0 WHERE player_id = ?').run(p.id);
+    succeedCrewAdmins(p.id);
     db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM checkins WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM crew_members WHERE player_id = ?').run(p.id);
@@ -963,6 +964,107 @@ function addToSourceCrew(sourceCrewId, playerId, ts = nowIso()) {
   return false;
 }
 
+/* Crew / sesh admin controls (Larry, Dec 11, 2026). The admin is the
+   janitor, not the gatekeeper: rename, tidy the roster, reset a code
+   that was forwarded too far, edit a sesh before it starts. Nobody
+   approves members, edits a rating, or deletes somebody else's game,
+   and any member can still invite — an invite from a current member
+   joins instantly, exactly as before.
+   Roles: crews.admin_player_id (creator backfilled; a regular crew can
+   be transferred without rewriting who started it) plus co-admins on
+   regular-crew memberships. Co-admins do the day-to-day work; only the
+   admin names co-admins, transfers the crew, or deletes it. A sesh has
+   its organizer alone. Every endpoint re-checks the role here on the
+   server — the phone only decides whether to show the dropdown. */
+const crewAdminId = (crew) => (crew && crew.admin_player_id) || null; // no creator fallback: a sole admin who left stays gone
+function crewRole(crew, playerId) {
+  if (!crew || !playerId) return null;
+  const member = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?')
+    .get(crew.id, playerId);
+  if (!member) return null;
+  if (crewAdminId(crew) === playerId) return 'admin';
+  if ((crew.kind || 'crew') === 'crew' && member.is_co_admin === 1) return 'co-admin';
+  return 'member';
+}
+const isCrewAdminRole = (role) => role === 'admin' || role === 'co-admin';
+
+/* Shared admin-endpoint context: crew, caller and their role, or the
+   HTTP error. Membership is required even for the admin, so a stale
+   card can never run a crew it is no longer in. */
+function crewAdminContext(req, { adminOnly = false } = {}) {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return { httpError: [404, 'Crew not found.'] };
+  const p = getPlayer(Number((req.body || {}).playerId));
+  if (!p || p.removed_at) return { httpError: [404, 'Player not found.'] };
+  const role = crewRole(crew, p.id);
+  const noun = crew.kind === 'sesh' ? 'sesh' : 'crew';
+  if (!role) return { httpError: [403, `You are not a member of this ${noun}.`] };
+  if (adminOnly && role !== 'admin') {
+    return { httpError: [403, crew.kind === 'sesh'
+      ? 'Only the organizer can do that.' : 'Only the crew admin can do that.'] };
+  }
+  if (!adminOnly && !isCrewAdminRole(role)) {
+    return { httpError: [403, crew.kind === 'sesh'
+      ? 'Only the organizer can do that.' : 'Only a crew admin or co-admin can do that.'] };
+  }
+  return { crew, p, role };
+}
+
+/* What the Admin dropdown needs, and ONLY for an admin/co-admin viewer:
+   everybody else's crew detail carries no admin block at all. */
+function crewAdminView(crew, viewerId) {
+  const role = crewRole(crew, viewerId);
+  if (!isCrewAdminRole(role)) return null;
+  const session = crew.kind === 'sesh' ? sessionForStartedCrew(crew.id) : null;
+  return {
+    role,
+    adminPlayerId: crewAdminId(crew),
+    coAdminIds: db.prepare(
+      'SELECT player_id FROM crew_members WHERE crew_id = ? AND is_co_admin = 1 ORDER BY joined_at ASC, player_id ASC'
+    ).all(crew.id).map(r => r.player_id),
+    gameCount: db.prepare('SELECT COUNT(*) AS n FROM games WHERE crew_id = ?').get(crew.id).n,
+    // A format sesh's courts can be fixed until Round 1 is drawn.
+    courtCount: session ? session.court_count : null,
+    canEditCourts: !!(session && isFormatSession(session) && !formatRoundsStarted(session.id)),
+    // Organizer only (this whole block is): a started scheduled sesh
+    // manages sign-ups/waitlist on its invite page.
+    sessionToken: session && !session.is_quick ? session.token : null,
+  };
+}
+
+const crewActivity = (crewId, playerId, detail, ts = nowIso()) =>
+  db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(crewId, playerId, 'join', detail, ts);
+
+/* A game (counted or voided) in this crew involving the player — the
+   line a sesh roster tidy-up never crosses. */
+const playerHasCrewGame = (crewId, playerId) => !!db.prepare(
+  'SELECT 1 FROM games WHERE crew_id = ? AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?) LIMIT 1'
+).get(crewId, playerId, playerId, playerId, playerId);
+
+/* Card self-removal: a regular crew is never left admin-less while
+   people are still in it. The earliest co-admin takes over, else the
+   longest-standing active member; an empty crew simply has no admin.
+   Run inside the deletion transaction, before memberships go. */
+function succeedCrewAdmins(playerId) {
+  const crews = db.prepare(
+    "SELECT * FROM crews WHERE COALESCE(kind, 'crew') = 'crew' AND admin_player_id = ?"
+  ).all(playerId);
+  for (const crew of crews) {
+    const next = db.prepare(
+      `SELECT m.player_id FROM crew_members m JOIN players p ON p.id = m.player_id
+       WHERE m.crew_id = ? AND m.player_id <> ? AND p.removed_at IS NULL
+       ORDER BY m.is_co_admin DESC, m.joined_at ASC, m.player_id ASC LIMIT 1`
+    ).get(crew.id, playerId);
+    db.prepare('UPDATE crews SET admin_player_id = ? WHERE id = ?')
+      .run(next ? next.player_id : null, crew.id);
+    if (next) {
+      db.prepare('UPDATE crew_members SET is_co_admin = 0 WHERE crew_id = ? AND player_id = ?')
+        .run(crew.id, next.player_id);
+    }
+  }
+}
+
 /* A player's crews, with kind (crew | sesh), creator and member count —
    powers the stacked Crew tab and the Log game picker. A sesh this
    player removed from their own page, and any sesh past its 24-hour
@@ -1227,8 +1329,8 @@ app.post('/api/crews', (req, res) => {
   if (!code) return bad(res, 500, 'Could not create a join code — try again.');
   const ts = nowIso();
   const crewId = tx(() => {
-    const info = db.prepare('INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards, source_crew_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(clean, code, ts, p.id, k, crewShowAwards, sourceCrew ? sourceCrew.id : null);
+    const info = db.prepare('INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards, source_crew_id, admin_player_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(clean, code, ts, p.id, k, crewShowAwards, sourceCrew ? sourceCrew.id : null, p.id);
     const id = Number(info.lastInsertRowid);
     db.prepare('INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)').run(id, p.id, ts);
     if (k === 'sesh' && fmt.gameFormat !== 'open_play') {
@@ -1261,8 +1363,8 @@ app.post('/api/crews', (req, res) => {
    display only: games still count and the crew-detail API still computes
    every award (daily cards, history, and a sesh's breakdown), so turning a
    setting back on brings the same awards straight back. The group-wide
-   choice belongs to the current-member creator alone (a seeded crew with no
-   creator therefore has no group-wide editor); the personal choice belongs
+   choice belongs to the admin/co-admins (the organizer for a sesh);
+   the personal choice belongs
    to each current member and affects only their screen. */
 function awardsSettingContext(req, res) {
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
@@ -1281,8 +1383,10 @@ app.post('/api/crews/:id/awards-setting', (req, res) => {
   const { crew, p, showAwards, member } = ctx;
   const noun = crew.kind === 'sesh' ? 'sesh' : 'crew';
   if (!member) return bad(res, 403, `You are not a member of this ${noun}.`);
-  if (!crew.created_by || crew.created_by !== p.id) {
-    return bad(res, 403, `Only the player who created this ${noun} can change awards for the whole ${noun}.`);
+  if (!isCrewAdminRole(crewRole(crew, p.id))) {
+    return bad(res, 403, noun === 'sesh'
+      ? 'Only the organizer can change awards for the whole sesh.'
+      : 'Only a crew admin or co-admin can change awards for the whole crew.');
   }
   tx(() => {
     db.prepare('UPDATE crews SET show_awards = ? WHERE id = ?').run(showAwards ? 1 : 0, crew.id);
@@ -1345,7 +1449,7 @@ app.post('/api/crews/:id/end', (req, res) => {
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   if (crew.kind !== 'sesh') return bad(res, 400, 'Only a Quick Pickle Sesh can be ended — regular crews keep going.');
   if (crew.ended_at) return bad(res, 400, 'This sesh has already ended.');
-  if (crew.created_by !== p.id) return bad(res, 403, 'Only the player who started this sesh can end it.');
+  if (crewRole(crew, p.id) !== 'admin') return bad(res, 403, 'Only the organizer can end this sesh.');
   const life = crewSeshLifecycle(crew);
   if (life.isOver || life.seshStatus === 'expired') return bad(res, 400, 'This sesh is already over.');
   const ts = nowIso();
@@ -1380,7 +1484,7 @@ app.post('/api/crews/:id/remove-from-my-page', (req, res) => {
   res.json({ removed: true, crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) });
 });
 
-/* Delete a crew or sesh outright: only its creator, and only while it has
+/* Delete a crew or sesh outright: only its admin (never a co-admin), and only while it has
    no games logged — a crew with games is part of the other players'
    records, so it stays (a sesh can be ended instead). Built for clearing
    out test crews. */
@@ -1390,7 +1494,7 @@ app.delete('/api/crews/:id', (req, res) => {
   const { playerId } = req.body || {};
   const p = getPlayer(Number(playerId));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
-  if (crew.created_by !== p.id) return bad(res, 403, 'Only the player who created this crew can delete it.');
+  if (crewRole(crew, p.id) !== 'admin') return bad(res, 403, crew.kind === 'sesh' ? 'Only the organizer can delete this sesh.' : 'Only the crew admin can delete this crew.');
   const gameCount = db.prepare('SELECT COUNT(*) AS n FROM games WHERE crew_id = ?').get(crew.id).n;
   if (gameCount > 0) return bad(res, 400, "This crew has games logged in it, so it can't be deleted — those games are part of the other players' records.");
   tx(() => {
@@ -1442,7 +1546,29 @@ app.post('/api/crews/:id/leave', (req, res) => {
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const member = db.prepare('SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, p.id);
   if (!member) return bad(res, 400, "You're not a member of this crew.");
+  // Admin leaving (Dec 11, 2026): a crew with people in it is never
+  // stranded — hand it over first. A sole admin may walk away (the
+  // crew is empty and admin-less), and a co-admin may always leave,
+  // role and all. A live sesh keeps its organizer until it is over.
+  if (crewRole(crew, p.id) === 'admin') {
+    if (crew.kind === 'sesh') {
+      const life = crewSeshLifecycle(crew);
+      if (life && !life.isOver && life.seshStatus !== 'expired') {
+        return bad(res, 400, 'You organized this sesh, so you can\'t leave it while it is live — end it instead.');
+      }
+    } else {
+      const others = db.prepare(
+        `SELECT COUNT(*) AS n FROM crew_members m JOIN players x ON x.id = m.player_id
+         WHERE m.crew_id = ? AND m.player_id <> ? AND x.removed_at IS NULL`).get(crew.id, p.id).n;
+      if (others > 0) {
+        return bad(res, 400, 'You are the crew admin — transfer the crew to somebody else first, then you can leave.');
+      }
+    }
+  }
   tx(() => {
+    if (crewAdminId(crew) === p.id) {
+      db.prepare('UPDATE crews SET admin_player_id = NULL WHERE id = ?').run(crew.id);
+    }
     db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(crew.id, p.id, 'join', `${p.name} left the ${crew.kind === 'sesh' ? 'sesh' : 'crew'}`, nowIso());
     db.prepare('DELETE FROM crew_members WHERE crew_id = ? AND player_id = ?').run(crew.id, p.id);
@@ -1472,6 +1598,169 @@ app.post('/api/crews/join', (req, res) => {
     addToSourceCrew(crew.source_crew_id, p.id, ts);
   });
   res.status(201).json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, alreadyMember: false });
+});
+
+/* ---- Admin controls (Larry, Dec 11, 2026) ----
+   Under one collapsed dropdown on the phone, enforced here. Rename,
+   remove a member, reset the join code, name co-admins, transfer a
+   crew, fix a format sesh's courts before Round 1. Deliberately NOT
+   here: approving members, editing ratings, deleting games. A removed
+   person can rejoin with a current member's invite — janitor, not
+   gatekeeper — which is also why resetting the code is the real tool
+   when a link has been forwarded too far. */
+
+app.post('/api/crews/:id/admin/rename', (req, res) => {
+  const ctx = crewAdminContext(req);
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, p } = ctx;
+  const clean = String((req.body || {}).name || '').trim().replace(/\s+/g, ' ');
+  if ((crew.kind || 'crew') === 'crew') {
+    if ([...clean].length < 2) return bad(res, 400, 'Give your crew a name (at least 2 characters).');
+    if ([...clean].length > 18) return bad(res, 400, 'Crew names are 18 characters max — shorten it a little.');
+  } else if (clean.length < 2 || clean.length > 48) {
+    return bad(res, 400, 'Sesh names are 2 to 48 characters.');
+  }
+  if (clean !== crew.name) {
+    const ts = nowIso();
+    tx(() => {
+      db.prepare('UPDATE crews SET name = ? WHERE id = ?').run(clean, crew.id);
+      // A started sesh and its session row keep one name everywhere.
+      db.prepare('UPDATE sessions SET title = ? WHERE started_crew_id = ?').run(clean, crew.id);
+      crewActivity(crew.id, p.id, `${p.name} renamed "${crew.name}" to "${clean}"`, ts);
+    });
+  }
+  res.json({ crewId: crew.id, name: clean, crews: playerCrews(p.id) });
+});
+
+app.post('/api/crews/:id/admin/remove-member', (req, res) => {
+  const ctx = crewAdminContext(req);
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, p, role } = ctx;
+  const target = getPlayer(Number((req.body || {}).memberId));
+  if (!target) return bad(res, 404, 'That player was not found.');
+  const membership = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?')
+    .get(crew.id, target.id);
+  if (!membership) return bad(res, 400, 'That player is not on this roster.');
+  if (target.id === p.id) return bad(res, 400, 'Use Leave for yourself — this removes somebody else.');
+  if (crewAdminId(crew) === target.id) {
+    return bad(res, 403, crew.kind === 'sesh' ? 'The organizer cannot be removed.' : 'The crew admin cannot be removed — transfer the crew first.');
+  }
+  if (role === 'co-admin' && membership.is_co_admin === 1) {
+    return bad(res, 403, 'Only the crew admin can remove a co-admin.');
+  }
+  if (crew.kind === 'sesh') {
+    // A sesh roster is the record of who played. Before any game or
+    // assigned court, tidying is fine; after that, leave them out of
+    // the next round instead of rewriting the sesh.
+    const session = sessionForStartedCrew(crew.id);
+    const assigned = session && db.prepare(
+      `SELECT 1 FROM format_matches m JOIN format_rounds r ON r.id = m.round_id
+       WHERE r.session_id = ? AND (m.a1 = ? OR m.a2 = ? OR m.b1 = ? OR m.b2 = ?) LIMIT 1`
+    ).get(session.id, target.id, target.id, target.id, target.id);
+    if (playerHasCrewGame(crew.id, target.id) || assigned) {
+      return bad(res, 400, 'That player is already in a game or an assigned court in this sesh, so they stay on its record.');
+    }
+    if (session && !session.is_quick) {
+      return bad(res, 400, 'This sesh has sign-ups — remove them from the sesh invite page so the waitlist moves up.');
+    }
+  }
+  const ts = nowIso();
+  tx(() => {
+    // Membership only: games, PPI, history stay; Crews Reppin drops
+    // with the membership; a co-admin role drops with it too.
+    db.prepare('DELETE FROM crew_members WHERE crew_id = ? AND player_id = ?').run(crew.id, target.id);
+    const session = crew.kind === 'sesh' ? sessionForStartedCrew(crew.id) : null;
+    if (session) {
+      db.prepare('DELETE FROM format_attendees WHERE session_id = ? AND player_id = ?')
+        .run(session.id, target.id);
+    }
+    crewActivity(crew.id, p.id, `${p.name} removed ${target.name} from the ${crew.kind === 'sesh' ? 'sesh' : 'crew'}`, ts);
+  });
+  res.json({ removed: true, crews: playerCrews(p.id) });
+});
+
+app.post('/api/crews/:id/admin/reset-join-code', (req, res) => {
+  const ctx = crewAdminContext(req);
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, p } = ctx;
+  let code = uniqueCrewJoinCode(crew.name);
+  if (code === crew.join_code) code = uniqueCrewJoinCode(crew.name);
+  if (!code) return bad(res, 500, 'Could not create a join code — try again.');
+  tx(() => {
+    // One column is the code AND the link/QR, so the old ones die here.
+    db.prepare('UPDATE crews SET join_code = ? WHERE id = ?').run(code, crew.id);
+    crewActivity(crew.id, p.id, `${p.name} reset the join code — old invite links no longer work`);
+  });
+  res.json({ crewId: crew.id, joinCode: code, crews: playerCrews(p.id) });
+});
+
+app.post('/api/crews/:id/admin/co-admin', (req, res) => {
+  const ctx = crewAdminContext(req, { adminOnly: true });
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, p } = ctx;
+  if (crew.kind === 'sesh') return bad(res, 400, 'Co-admins belong to a regular crew — a sesh has its organizer.');
+  const { memberId, coAdmin } = req.body || {};
+  if (typeof coAdmin !== 'boolean') return bad(res, 400, 'Co-admin must be true or false.');
+  const target = getPlayer(Number(memberId));
+  if (!target || target.removed_at) return bad(res, 404, 'That player no longer has a card.');
+  if (target.id === p.id) return bad(res, 400, 'You are already the crew admin.');
+  const membership = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?')
+    .get(crew.id, target.id);
+  if (!membership) return bad(res, 400, 'A co-admin has to be a current crew member.');
+  tx(() => {
+    db.prepare('UPDATE crew_members SET is_co_admin = ? WHERE crew_id = ? AND player_id = ?')
+      .run(coAdmin ? 1 : 0, crew.id, target.id);
+    crewActivity(crew.id, p.id, coAdmin
+      ? `${p.name} made ${target.name} a co-admin`
+      : `${p.name} removed ${target.name} as co-admin`);
+  });
+  res.json({ crewId: crew.id, memberId: target.id, coAdmin });
+});
+
+app.post('/api/crews/:id/admin/transfer', (req, res) => {
+  const ctx = crewAdminContext(req, { adminOnly: true });
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, p } = ctx;
+  if (crew.kind === 'sesh') return bad(res, 400, 'A sesh stays with its organizer — transfer is for a regular crew.');
+  const target = getPlayer(Number((req.body || {}).memberId));
+  if (!target || target.removed_at) return bad(res, 404, 'That player no longer has a card.');
+  if (target.id === p.id) return bad(res, 400, 'You are already the crew admin.');
+  const membership = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?')
+    .get(crew.id, target.id);
+  if (!membership) return bad(res, 400, 'The new admin has to be a current crew member.');
+  tx(() => {
+    db.prepare('UPDATE crews SET admin_player_id = ? WHERE id = ?').run(target.id, crew.id);
+    db.prepare('UPDATE crew_members SET is_co_admin = 0 WHERE crew_id = ? AND player_id = ?')
+      .run(crew.id, target.id);
+    // The person handing it over stays on as co-admin, so a mistaken
+    // transfer is one conversation, not a lockout. They can leave now.
+    db.prepare('UPDATE crew_members SET is_co_admin = 1 WHERE crew_id = ? AND player_id = ?')
+      .run(crew.id, p.id);
+    crewActivity(crew.id, p.id, `${p.name} transferred the crew to ${target.name}`);
+  });
+  res.json({ crewId: crew.id, adminPlayerId: target.id, crews: playerCrews(p.id) });
+});
+
+/* Immediate / started format sesh: courts are fixable until Round 1 is
+   drawn, never under a round being played. */
+app.post('/api/crews/:id/admin/courts', (req, res) => {
+  const ctx = crewAdminContext(req, { adminOnly: true });
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew } = ctx;
+  const session = crew.kind === 'sesh' ? sessionForStartedCrew(crew.id) : null;
+  if (!isFormatSession(session)) return bad(res, 400, 'Courts belong to a format sesh.');
+  if (formatRoundsStarted(session.id)) {
+    return bad(res, 400, 'Round 1 is already drawn, so the courts cannot change now.');
+  }
+  const courtCount = Number((req.body || {}).courtCount);
+  if (!Number.isInteger(courtCount) || courtCount < 1 || courtCount > 16) {
+    return bad(res, 400, 'Courts must be a whole number between 1 and 16.');
+  }
+  if (session.game_format === 'king_of_court' && courtCount < 2) {
+    return bad(res, 400, 'King of the Court needs at least 2 courts.');
+  }
+  db.prepare('UPDATE sessions SET court_count = ? WHERE id = ?').run(courtCount, session.id);
+  res.json({ crewId: crew.id, courtCount });
 });
 
 /* ---------------- sesh game formats (Larry, Dec 11, 2026) --------------
@@ -2186,7 +2475,7 @@ app.get('/api/crews/:id', (req, res) => {
   }
 
   const sourceCrew = sourceCrewView(crew);
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, createdAt: crew.created_at, showAwards: crew.show_awards !== 0, sourceCrewId: sourceCrew ? sourceCrew.id : null, sourceCrewName: sourceCrew ? sourceCrew.name : null, gameFormat: (sessionForStartedCrew(crew.id) || {}).game_format || null, ...(crewSeshLifecycle(crew) || { seshStatus: null, isOver: false, overAt: null, expiresAt: null, scheduledStartsAt: null, scheduledEndsAt: null }) }, sourceCrew, myShowAwards, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards, formatSesh: formatSeshView(crew) });
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, createdAt: crew.created_at, showAwards: crew.show_awards !== 0, sourceCrewId: sourceCrew ? sourceCrew.id : null, sourceCrewName: sourceCrew ? sourceCrew.name : null, gameFormat: (sessionForStartedCrew(crew.id) || {}).game_format || null, ...(crewSeshLifecycle(crew) || { seshStatus: null, isOver: false, overAt: null, expiresAt: null, scheduledStartsAt: null, scheduledEndsAt: null }) }, sourceCrew, myShowAwards, admin: crewAdminView(crew, viewerId), roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards, formatSesh: formatSeshView(crew) });
 });
 
 /* Add an EXISTING player (found via the name search) to a crew. The adder
@@ -2618,8 +2907,8 @@ function convertSessionToSesh(s, actor) {
   // The planned choices become the sesh's: its crew, and awards on or
   // off (a row from before the choice existed defaults ON, as it was).
   const info = db.prepare(
-    "INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards, source_crew_id) VALUES (?, ?, ?, ?, 'sesh', ?, ?)"
-  ).run(name, code, ts, s.created_by, s.show_awards === 0 ? 0 : 1, s.crew_id || null);
+    "INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards, source_crew_id, admin_player_id) VALUES (?, ?, ?, ?, 'sesh', ?, ?, ?)"
+  ).run(name, code, ts, s.created_by, s.show_awards === 0 ? 0 : 1, s.crew_id || null, s.created_by);
   const crewId = Number(info.lastInsertRowid);
   const confirmed = db.prepare(
     "SELECT player_id FROM session_signups WHERE session_id = ? AND status = 'confirmed' ORDER BY id ASC"
@@ -3011,6 +3300,159 @@ app.post('/api/sessions/:token/remove-from-my-page', (req, res) => sessionAction
   }
   return { removed: true, session: sessionView(sessionByToken(s.token), p.id),
     crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) };
+}));
+
+/* ---- Sesh organizer admin (Larry, Dec 11, 2026) ----
+   Edit a planned sesh before it starts; tidy sign-ups and the waitlist
+   while it is still on. The organizer alone, checked here. No member
+   approval: removing a sign-up frees the spot and the waitlist moves
+   up in the same transaction, and that person can say I'm in again
+   with the link. Games and assigned courts are the record and lock
+   the people in them. */
+const sessionIsoDate = (v) => {
+  if (typeof v !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.test(v.trim())) return null;
+  const d = new Date(v.trim());
+  return Number.isFinite(d.getTime()) ? d : null;
+};
+
+app.post('/api/sessions/:token/admin/edit', (req, res) => {
+  autoStartDueSessions(); // a due sesh is started first, and started means locked
+  const body = req.body || {};
+  const p = getPlayer(Number(body.playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  const out = tx(() => {
+    const s = sessionByToken(req.params.token);
+    if (!s) return { httpError: [404, 'That sesh link does not match a scheduled sesh.'] };
+    if (s.created_by !== p.id) return { httpError: [403, 'Only the organizer can edit this sesh.'] };
+    if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so it cannot be edited.'] };
+    if (s.started_crew_id && db.prepare('SELECT 1 FROM crews WHERE id = ?').get(s.started_crew_id)) {
+      return { httpError: [400, 'This sesh has already started — its time, place and spots are locked. You can still rename it on the sesh page.'] };
+    }
+    if (sessionIsFinished(s)) return { httpError: [400, 'This sesh is over, so it cannot be edited.'] };
+    for (const field of ['title', 'location', 'note', 'timezone']) {
+      if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') {
+        return { httpError: [400, 'That sesh could not be read. Check the details and try again.'] };
+      }
+    }
+    const title = body.title === undefined ? s.title : String(body.title || '').trim().replace(/\s+/g, ' ');
+    const location = body.location === undefined ? s.location : String(body.location || '').trim().replace(/\s+/g, ' ');
+    const note = body.note === undefined ? (s.note || '') : String(body.note || '').trim();
+    if (title.length < 2 || title.length > 100) return { httpError: [400, 'Keep the sesh name between 2 and 100 characters.'] };
+    if (!location) return { httpError: [400, 'Add where you are playing.'] };
+    if (location.length > 160) return { httpError: [400, 'Keep the location under 160 characters.'] };
+    if (note.length > 1000) return { httpError: [400, 'Keep the note under 1000 characters.'] };
+    const timezone = body.timezone === undefined ? s.timezone : (String(body.timezone || '').trim() || s.timezone);
+    if (timezone.length > 64) return { httpError: [400, 'That timezone could not be read.'] };
+    try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }); }
+    catch { return { httpError: [400, 'That timezone could not be read.'] }; }
+    const startsAt = body.startsAt === undefined ? new Date(s.starts_at) : sessionIsoDate(body.startsAt);
+    const endsAt = body.endsAt === undefined ? new Date(s.ends_at) : sessionIsoDate(body.endsAt);
+    if (!startsAt || !endsAt) return { httpError: [400, 'Pick a valid date, start time and end time.'] };
+    if (endsAt <= startsAt) return { httpError: [400, 'The end time has to be after the start time.'] };
+    if (endsAt - startsAt > SESSION_MAX_MS) return { httpError: [400, 'A sesh can run up to 24 hours.'] };
+    if (startsAt.getTime() <= Date.now()) return { httpError: [400, 'That start time has already passed.'] };
+    const spots = body.spots === undefined ? s.spots : Number(body.spots);
+    if (!Number.isInteger(spots) || spots < 2 || spots > 64) {
+      return { httpError: [400, 'Spots must be a whole number between 2 and 64.'] };
+    }
+    const confirmed = db.prepare(
+      "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'").get(s.id).n;
+    if (spots < confirmed) {
+      // Never demote people who were told they're in.
+      return { httpError: [400, `${confirmed} players are already confirmed, so spots cannot go below ${confirmed}. Remove somebody first if the sesh really shrank.`] };
+    }
+    if (body.courtsReserved !== undefined && typeof body.courtsReserved !== 'boolean') {
+      return { httpError: [400, 'Courts reserved must be true or false.'] };
+    }
+    const courtCount = body.courtCount === undefined ? s.court_count : Number(body.courtCount);
+    if (!Number.isInteger(courtCount) || courtCount < 1 || courtCount > 16) {
+      return { httpError: [400, 'Courts must be a whole number between 1 and 16.'] };
+    }
+    if (s.game_format === 'king_of_court' && courtCount < 2) {
+      return { httpError: [400, 'King of the Court needs at least 2 courts.'] };
+    }
+    db.prepare(
+      `UPDATE sessions SET title = ?, location = ?, note = ?, starts_at = ?, ends_at = ?,
+         timezone = ?, spots = ?, courts_reserved = ?, court_count = ? WHERE id = ?`
+    ).run(title, location, note, startsAt.toISOString(), endsAt.toISOString(), timezone,
+      spots, body.courtsReserved === undefined ? s.courts_reserved : (body.courtsReserved ? 1 : 0),
+      courtCount, s.id);
+    promoteSessionWaitlist(s.id); // more spots: the line moves up right here
+    return { id: s.id };
+  });
+  if (out.httpError) return bad(res, out.httpError[0], out.httpError[1]);
+  autoStartDueSessions(); // moved into the final hour? It goes live, like a new sesh
+  const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(out.id);
+  res.json({ session: sessionView(s, p.id) });
+});
+
+/* One roster endpoint: remove / up / down / to-waitlist / to-confirmed.
+   Sign-up row ids ARE the line, so up/down swaps two adjacent waitlist
+   ids (through a negative temp) and every reader keeps reading order
+   the one way it always has. */
+app.post('/api/sessions/:token/admin/roster', (req, res) => sessionAction(req, res, (s, p) => {
+  if (s.created_by !== p.id) return { httpError: [403, 'Only the organizer can manage this roster.'] };
+  if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled.'] };
+  if (sessionIsFinished(s)) return { httpError: [400, 'This sesh is over — its roster is the record.'] };
+  const body = req.body || {};
+  const action = String(body.action || '');
+  if (!['remove', 'up', 'down', 'to-waitlist', 'to-confirmed'].includes(action)) {
+    return { httpError: [400, 'That roster change could not be read.'] };
+  }
+  const row = db.prepare('SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?')
+    .get(s.id, Number(body.memberId));
+  if (!row || row.status === 'declined') return { httpError: [400, 'That player is not signed up for this sesh.'] };
+  if (row.player_id === s.created_by) return { httpError: [400, 'The organizer stays in — cancel the sesh instead.'] };
+  const roundsUp = isFormatSession(s) && formatRoundsStarted(s.id);
+  const inRecord = !!(s.started_crew_id && playerHasCrewGame(s.started_crew_id, row.player_id)) ||
+    !!db.prepare(
+      `SELECT 1 FROM format_matches m JOIN format_rounds r ON r.id = m.round_id
+       WHERE r.session_id = ? AND (m.a1 = ? OR m.a2 = ? OR m.b1 = ? OR m.b2 = ?) LIMIT 1`
+    ).get(s.id, row.player_id, row.player_id, row.player_id, row.player_id);
+
+  if (action === 'up' || action === 'down') {
+    if (row.status !== 'waitlisted') return { httpError: [400, 'Only the waitlist has an order to move.'] };
+    const line = db.prepare(
+      "SELECT * FROM session_signups WHERE session_id = ? AND status = 'waitlisted' ORDER BY id ASC").all(s.id);
+    const i = line.findIndex(r => r.id === row.id);
+    const other = line[action === 'up' ? i - 1 : i + 1];
+    if (!other) return { session: sessionView(s, p.id) }; // already at that end
+    db.prepare('UPDATE session_signups SET id = ? WHERE id = ?').run(-row.id, row.id);
+    db.prepare('UPDATE session_signups SET id = ? WHERE id = ?').run(row.id, other.id);
+    db.prepare('UPDATE session_signups SET id = ? WHERE id = ?').run(other.id, -row.id);
+    return { session: sessionView(sessionByToken(s.token), p.id) };
+  }
+  if (row.status === 'confirmed' && (roundsUp || inRecord) && action !== 'to-confirmed') {
+    return { httpError: [400, 'Rounds or games are already under way with that player, so they stay on this sesh. Leave them out of the next round instead.'] };
+  }
+  if (action === 'remove') {
+    db.prepare('DELETE FROM session_signups WHERE id = ?').run(row.id);
+    if (row.status === 'confirmed') {
+      removeFromStartedSeshIfNoGames(s, row.player_id);
+      promoteSessionWaitlist(s.id);
+    }
+  } else if (action === 'to-waitlist') {
+    if (row.status !== 'confirmed') return { httpError: [400, 'That player is not confirmed.'] };
+    const waiting = db.prepare(
+      "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'waitlisted'").get(s.id).n;
+    if (!waiting) return { httpError: [400, 'Nobody is waiting, so there is no waitlist to move them to — remove them instead.'] };
+    // Fresh row = back of the line, then the front of the line takes the spot.
+    db.prepare('DELETE FROM session_signups WHERE id = ?').run(row.id);
+    db.prepare("INSERT INTO session_signups (session_id, player_id, status, created_at) VALUES (?, ?, 'waitlisted', ?)")
+      .run(s.id, row.player_id, nowIso());
+    removeFromStartedSeshIfNoGames(s, row.player_id);
+    promoteSessionWaitlist(s.id);
+  } else if (action === 'to-confirmed') {
+    if (row.status !== 'waitlisted') return { httpError: [400, 'That player is not on the waitlist.'] };
+    const n = db.prepare(
+      "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'").get(s.id).n;
+    if (n >= s.spots) return { httpError: [400, 'The sesh is full — move somebody out first, or add a spot.'] };
+    db.prepare("UPDATE session_signups SET status = 'confirmed' WHERE id = ?").run(row.id);
+    addToSourceCrew(s.crew_id, row.player_id);
+    addConfirmedToStartedSesh(s, row.player_id);
+  }
+  return { session: sessionView(sessionByToken(s.token), p.id) };
 }));
 
 /* Everything still ahead of a player: sessions they organized, signed
