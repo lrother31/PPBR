@@ -421,6 +421,34 @@ BEGIN
   WHERE crew_id = NEW.crew_id AND player_id = NEW.player_id;
 END;`);
 
+// --- Migration: crew / sesh admin controls (Larry, Dec 11, 2026).
+// The admin is separate from the creator, so a regular crew can be
+// handed over without rewriting who started it. Existing crews and
+// seshes backfill their creator. Co-admin lives on the membership:
+// leaving or being removed drops the role with the membership, and a
+// person who rejoins comes back as an ordinary member. Admins are
+// janitors, not gatekeepers — nothing here gates joining or inviting.
+//
+// The seeded Ocotillo Crew has no creator. In production its admin is
+// Larry: verified live Dec 11, 2026 as player 1, an active member of
+// crew 1 / OCOTILLO-PPBR. The backfill below is deliberately narrow —
+// that exact seeded crew, still creator-less and admin-less, and
+// player 1 still an active member — so a fresh blank DB (no players)
+// stays blank and no other crew is ever claimed by it. ---
+if (!db.prepare('PRAGMA table_info(crews)').all().some(c => c.name === 'admin_player_id')) {
+  db.exec('ALTER TABLE crews ADD COLUMN admin_player_id INTEGER REFERENCES players(id)');
+  db.exec('UPDATE crews SET admin_player_id = created_by WHERE admin_player_id IS NULL');
+}
+if (!db.prepare('PRAGMA table_info(crew_members)').all().some(c => c.name === 'is_co_admin')) {
+  db.exec('ALTER TABLE crew_members ADD COLUMN is_co_admin INTEGER NOT NULL DEFAULT 0');
+}
+db.exec(`
+  UPDATE crews SET admin_player_id = 1
+  WHERE id = 1 AND join_code = 'OCOTILLO-PPBR' AND COALESCE(kind, 'crew') = 'crew'
+    AND created_by IS NULL AND admin_player_id IS NULL
+    AND EXISTS (SELECT 1 FROM crew_members m JOIN players p ON p.id = m.player_id
+                WHERE m.crew_id = crews.id AND m.player_id = 1 AND p.removed_at IS NULL)`);
+
 // --- Seed: the one and only crew. Nothing else. ---
 const nowIso = () => new Date().toISOString();
 const seedCrew = db.prepare('SELECT id FROM crews WHERE join_code = ?').get('OCOTILLO-PPBR');
