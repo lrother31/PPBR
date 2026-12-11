@@ -466,6 +466,22 @@ async function refreshAll() {
   loadAnnouncement();
 }
 
+/* A scheduled sesh goes live by itself one hour before it begins, so
+   the crew list cached when the app opened can be behind the clock.
+   Opening Log game or Crew re-reads it (the server sweeps auto-starts
+   first), so the live sesh is right there with nobody tapping Start
+   and no app restart. The picker only re-renders while it is showing,
+   never under somebody's picks. */
+async function refreshMyCrews() {
+  if (!me) return;
+  try {
+    const data = await api(`/api/players/${me.id}`);
+    me = data.player; myCrews = data.crews;
+    if (!logContext) renderLog();
+    renderMyCrews();
+  } catch { /* keep the list we have — the tabs must never break on this */ }
+}
+
 /* ============ ANNOUNCEMENT BANNER + FEEDBACK (Larry, Dec 9, 2026) ============
  * The banner sits at the top of Home. The server rotates the message
  * every 3 days; dismissing rests THAT message for 4 days, and the next
@@ -532,7 +548,8 @@ function switchView(name) {
   }
   if (name === 'home' && me) loadMySessions().then(renderUpcoming); // fresh Upcoming every time Home opens — a sesh cancelled/ended elsewhere is gone, no restart needed
   if (name === 'players') renderDirectory();
-  if (name === 'log') { logContext = null; renderLog(); } // opening the Log flow always starts at the picker
+  if (name === 'log') { logContext = null; renderLog(); refreshMyCrews(); } // opening the Log flow always starts at the picker, crews fresh
+  if (name === 'crew') refreshMyCrews(); // a sesh that went live by itself is listed
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
   window.scrollTo({ top: 0 });
 }
@@ -1863,6 +1880,19 @@ function fmtSessionWhen(s) {
     : `${ta.time} ${ta.period}–${tb.time} ${tb.period}`;
   return `${sessDateLabel(a, tz)} · ${range}`;
 }
+/* "⚡ Sesh will go live one hour before it begins — 4:00 AM." (Larry,
+   Dec 10, 2026.) The actual go-live time, in the session's timezone;
+   the weekday rides along only when go-live lands on the day before
+   (a 12:30 AM sesh goes live at 11:30 PM the night before). */
+function sessGoLiveLine(s) {
+  const tz = sessTz(s);
+  const start = new Date(s.startsAt);
+  const live = new Date(start.getTime() - 60 * 60 * 1000);
+  const t = sessTimeParts(live, tz);
+  const day = dayKeyInTz(live, tz) === dayKeyInTz(start, tz)
+    ? '' : `${tzPart(live, tz, { weekday: 'long' }, 'weekday')} `;
+  return `⚡ Sesh will go live one hour before it begins — ${day}${t.time} ${t.period}.`;
+}
 function isSessionGameDay(s) {
   const tz = sessTz(s);
   const today = dayKeyInTz(new Date(), tz);
@@ -2067,7 +2097,7 @@ function renderSession() {
   } else if (amConfirmed) {
     eyebrow = 'Upcoming sesh';
     banner = `<div class="sess-confirm"><div class="sess-check">✓</div>
-      <div><h1>You're in!</h1><p>Your spot is saved. ${esc(sessDayLine(s))}</p></div></div>`;
+      <div><h1>You're in!</h1><p>Your spot is saved. ${esc(sessDayLine(s))}</p><p>${esc(sessGoLiveLine(s))}</p></div></div>`;
   } else if (s.myStatus === 'waitlisted') {
     eyebrow = 'Upcoming sesh';
     banner = `<div class="sess-confirm wait"><div class="sess-check">⏳</div>
