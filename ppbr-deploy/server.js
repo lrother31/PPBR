@@ -2242,7 +2242,7 @@ app.get('/join/:code', (req, res) => {
   sendPreviewPage(res, {
     title: crew.ended_at ? `This sesh has ended — ${crew.name}`
       : `You’re invited to the ${sesh ? 'sesh' : 'crew'}! ${crew.name}`,
-    description: `${crew.name} on PPI — Pickup Pickleball Index. ` +
+    description: `${crew.name} on PPI. ` +
       (crew.ended_at ? 'This sesh has ended.' : `Tap to join the ${sesh ? 'sesh' : 'crew'}.`),
     url, image: `${url}/invite.png`,
   });
