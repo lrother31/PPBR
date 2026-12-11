@@ -892,6 +892,7 @@ function renderLog() {
     // excludes removed/expired and locks over seshes). Seshes first.
     const loggable = myCrews
       .filter(c => c.kind !== 'sesh' || c.seshStatus === 'live')
+      .filter(c => !c.gameFormat || c.gameFormat === 'open_play') // format courts are assigned, never hand-logged
       .sort((a, b) => (a.kind === 'sesh' ? 0 : 1) - (b.kind === 'sesh' ? 0 : 1));
     if (!loggable.length) {
       list.innerHTML = '<p class="muted">You\'re not in any crews or live seshes yet — start one on the Crew tab, or log a quick game below.</p>';
@@ -941,6 +942,10 @@ async function pickLogCrew(id) {
   logContext = { type: 'crew' };
   picks = { partner: null, opps: [] };
   await selectCrew(id); // sets the current crew (ppbr_crew_id) + refreshAll -> renderLog
+  if (crewDetail && crewDetail.formatSesh) {
+    logContext = null;
+    toast('That sesh has assigned courts — open it on the Crew tab and enter your court’s score there.');
+  }
   renderLog();
 }
 
@@ -1539,6 +1544,450 @@ function renderMyCrews() {
     b.addEventListener('click', () => openSession(b.dataset.seshSessionToken, 'crew')));
 }
 
+/* ================= SESH GAME FORMATS =================
+   Round Robin / Popcorn / King of the Court. Matchups do not use PPI:
+   Round Robin rotates, Popcorn draws fresh, and King of the Court starts
+   random and then moves people only from that day's results. Every format game moves
+   PPI. The server assigns every court; this screen only shows rounds,
+   takes scores, and lets the organizer drive the roster. */
+const FORMAT_INFO = {
+  open_play: { label: 'Open Play' },
+  round_robin: { label: 'Round Robin', icon: '🔄' },
+  popcorn: { label: 'Popcorn', icon: '🍿' },
+  king_of_court: { label: 'King of the Court', icon: '👑' },
+};
+/* A real pickleball paddle (Larry, Dec 11, 2026): wide solid face with
+   an edge guard, short handle, and a fluorescent perforated ball. The
+   table-tennis emoji is a round red ping-pong paddle, so it never
+   stands in for Open Play anywhere in the app. */
+const PICKLEBALL_PADDLE_SVG = '<svg class="pickleball-paddle-icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><g transform="rotate(-7 19 25)"><rect x="4" y="3" width="29" height="30" rx="9" fill="#14231a" stroke="#1d9e57" stroke-width="3"/><rect x="8.5" y="7.5" width="20" height="21" rx="6" fill="#1d4030"/><path d="M8.5 24 28.5 10.5v6L13.5 28.5h-5Z" fill="#c8f31d"/><rect x="15" y="32" width="7.5" height="14" rx="2" fill="#14231a"/><path d="M16.2 37h5M16.2 40.5h5" stroke="#c8f31d" stroke-width="1.7" stroke-linecap="round"/></g><circle cx="38" cy="9" r="8" fill="#c8f31d" stroke="#83ad00" stroke-width="1.5"/><g fill="#5f7d00"><circle cx="35" cy="6" r="1.3"/><circle cx="40.5" cy="5.5" r="1.3"/><circle cx="38" cy="9.5" r="1.3"/><circle cx="34.5" cy="12" r="1.3"/><circle cx="42" cy="11.5" r="1.3"/></g></svg>';
+function formatIconHtml(value) {
+  const info = FORMAT_INFO[value];
+  return info && info.icon ? esc(info.icon) : PICKLEBALL_PADDLE_SVG;
+}
+let formatScoreOpenId = null;
+let formatRosterState = null; // {key, players:[], selected:Set} — survives a manual refresh
+let formatWalkupTimer = null;
+let formatBusy = false;
+
+function formatLabel(value, supplied) {
+  return supplied || (FORMAT_INFO[value] && FORMAT_INFO[value].label) || 'Open Play';
+}
+function selectedPlanFormat() {
+  const picked = document.querySelector('input[name="plan-game-format"]:checked');
+  return picked ? picked.value : 'open_play';
+}
+function updatePlanFormatPanel() {
+  const format = selectedPlanFormat();
+  const panel = $('plan-format-panel');
+  if (!panel) return;
+  panel.classList.toggle('hidden', format === 'open_play');
+  const note = $('plan-format-note');
+  if (note) {
+    note.textContent = format === 'king_of_court'
+      ? 'Round 1 is random, then wins and losses move people up and down. Matchups don’t use PPI — every game still moves everyone’s PPI.'
+      : format === 'popcorn'
+        ? 'A fresh random draw every round. Matchups don’t use PPI — every game still moves everyone’s PPI.'
+        : 'The rotation spreads partners, opponents and sit-outs out. Matchups don’t use PPI — every game still moves everyone’s PPI.';
+  }
+}
+function fmtPpi(p) {
+  const n = Number(p && (p.ppbr !== undefined ? p.ppbr : p.ppi !== undefined ? p.ppi : p.rating));
+  return Number.isFinite(n) ? fmt(n) : '—';
+}
+function fmtAvatar(p) {
+  if (p && p.photo) return `<img class="fmt-avatar" src="${esc(p.photo)}" alt="">`;
+  const name = (p && p.name) || '?';
+  return `<span class="fmt-avatar fmt-initials${me && p && p.id === me.id ? ' you' : ''}">${esc(initials(name))}</span>`;
+}
+function fmtPlayerHtml(p) {
+  if (!p) return '';
+  return `<span class="fmt-player">${fmtAvatar(p)}<span class="fmt-player-text">
+    <strong>${esc(p.name || 'Player')}${me && p.id === me.id ? ' (you)' : ''}</strong>
+    <small>${esc(fmtPpi(p))} PPI</small></span></span>`;
+}
+function fmtDiff(n) {
+  const v = Number(n) || 0;
+  return v > 0 ? `+${v}` : String(v);
+}
+function fmtPlural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
+
+function ensureFormatRoster(fs, crew, mode) {
+  const key = `${crew.id}:${fs.sessionId || ''}:${mode}:${mode === 'next' ? (fs.currentRoundNo || 0) : 0}`;
+  const base = new Map();
+  if (mode === 'first') {
+    for (const p of fs.confirmed || []) if (p) base.set(p.id, { player: p, selected: true });
+    for (const a of fs.attendees || []) if (a && a.player) base.set(a.player.id, { player: a.player, selected: a.active !== false });
+  } else {
+    for (const a of fs.attendees || []) if (a && a.player) base.set(a.player.id, { player: a.player, selected: a.active !== false });
+    if (!base.size) for (const p of fs.confirmed || []) if (p) base.set(p.id, { player: p, selected: true });
+  }
+  if (!formatRosterState || formatRosterState.key !== key) {
+    formatRosterState = {
+      key,
+      players: [...base.values()].map(x => x.player),
+      selected: new Set([...base.values()].filter(x => x.selected).map(x => x.player.id)),
+    };
+  } else {
+    // A refresh can reveal a newly confirmed player without wiping the
+    // organizer's checkbox edits or walk-ups already added on this phone.
+    const known = new Set(formatRosterState.players.map(p => p.id));
+    for (const x of base.values()) {
+      if (!known.has(x.player.id)) {
+        formatRosterState.players.push(x.player);
+        if (x.selected) formatRosterState.selected.add(x.player.id);
+      }
+    }
+  }
+  return formatRosterState;
+}
+function formatMath(fs, count) {
+  const courtCount = Math.max(1, Number(fs.courtCount) || 1);
+  const courtsUsed = Math.min(courtCount, Math.floor(count / 4));
+  const sitting = courtsUsed ? count - courtsUsed * 4 : count;
+  let problem = '';
+  if (count < 4) problem = 'You need at least 4 players for a round.';
+  else if (fs.gameFormat === 'king_of_court' && courtsUsed < 2) problem = 'King of the Court needs at least 2 courts and 8 players here.';
+  return {
+    courtsUsed, sitting, problem,
+    text: courtsUsed
+      ? `${fmtPlural(count, 'player')}, ${fmtPlural(courtsUsed, 'court')} — ${sitting ? `${sitting} sit${sitting === 1 ? 's' : ''} each round` : 'nobody sits'}`
+      : `${fmtPlural(count, 'player')} checked`,
+  };
+}
+function formatRosterHtml(fs, crew, mode, nextRoundNo) {
+  const state = ensureFormatRoster(fs, crew, mode);
+  const math = formatMath(fs, state.selected.size);
+  return `<div class="card fmt-card">
+    <h2>${mode === 'first' ? 'Who’s here?' : `Who’s in for Round ${esc(nextRoundNo)}?`}</h2>
+    <p class="muted small">${mode === 'first'
+      ? 'Confirmed players are already checked. Uncheck no-shows, or add a walk-up who has a PPI card.'
+      : 'Add late arrivals or uncheck anyone heading out. Games already played never change.'}</p>
+    <div class="fmt-check-list">
+      ${state.players.length ? state.players.map(p => `<label class="fmt-check-row">
+        <input type="checkbox" data-format-player="${esc(p.id)}"${state.selected.has(p.id) ? ' checked' : ''}>
+        ${fmtPlayerHtml(p)}</label>`).join('') : '<p class="muted">Nobody is confirmed yet — add a walk-up below.</p>'}
+    </div>
+    <label class="fmt-walkup-label">Add a walk-up
+      <input id="format-walkup-query" type="text" placeholder="Start typing a name…" autocomplete="off">
+    </label>
+    <div id="format-walkup-results"></div>
+    <p id="format-walkup-msg" class="muted small"></p>
+    <p id="format-math" class="fmt-math">${esc(math.text)}${math.problem ? ` · ${esc(math.problem)}` : ''}</p>
+    <button id="btn-format-start-round" class="btn primary big" type="button"${math.problem ? ' disabled' : ''}>Start Round ${esc(nextRoundNo)}</button>
+  </div>`;
+}
+function formatStandingsHtml(fs) {
+  const rows = (fs.standings || []).filter(x => x && x.player);
+  if (!rows.length || !rows.some(x => Number(x.games) > 0)) return '';
+  return `<div class="card fmt-card">
+    <h2>Standings</h2>
+    <p class="muted small">Ranked by win percentage, then point difference.</p>
+    <div class="fmt-standings" role="table" aria-label="Session standings">
+      <div class="fmt-standing-row fmt-standing-head" role="row"><span>#</span><span>Player</span><span>W–L</span><span>Pt diff</span></div>
+      ${rows.map((x, i) => `<div class="fmt-standing-row${me && x.player.id === me.id ? ' you' : ''}" role="row">
+        <span class="fmt-rank">${esc(x.rank || i + 1)}</span>
+        <span class="fmt-standing-player">${fmtPlayerHtml(x.player)}</span>
+        <strong>${esc(x.wins || 0)}–${esc(x.losses || 0)}</strong>
+        <strong class="${Number(x.pointDiff) < 0 ? 'fmt-negative' : Number(x.pointDiff) > 0 ? 'fmt-positive' : ''}">${esc(fmtDiff(x.pointDiff))}</strong>
+      </div>`).join('')}
+    </div>
+  </div>`;
+}
+function formatPodiumHtml(fs) {
+  if (!fs.podium || !fs.podium.length) return '';
+  const medals = { 1: '🥇', 2: '🥈', 3: '🥉' };
+  const placeNames = { 1: '1st', 2: '2nd', 3: '3rd' };
+  /* Actual podium positions, even when a place is missing: 2nd left,
+     1st centre and tallest, 3rd right. A 1,1,3 finish therefore has
+     both winners sharing the centre block and no invented 2nd. */
+  const columns = { 2: 1, 1: 2, 3: 3 };
+  const byPlace = new Map(fs.podium.filter(x => x && x.entries && x.entries.length).map(x => [Number(x.place), x]));
+  const ordered = [2, 1, 3].filter(place => byPlace.has(place));
+  if (!ordered.length) return '';
+  /* Tasteful, deterministic confetti — celebration without animation
+     or anything moving around while people are trying to read names. */
+  const confetti = [
+    [5, 9, '#c8f31d', 24], [13, 22, '#ffd23f', -18], [20, 7, '#58d68d', 42],
+    [29, 17, '#ffffff', 12], [38, 6, '#ffd23f', -32], [47, 13, '#c8f31d', 18],
+    [56, 5, '#58d68d', -12], [64, 16, '#ffffff', 36], [73, 8, '#c8f31d', -24],
+    [82, 19, '#ffd23f', 16], [90, 7, '#58d68d', 44], [95, 25, '#c8f31d', -16],
+    [8, 38, '#58d68d', 30], [92, 42, '#ffd23f', -28], [17, 31, '#ffffff', 8],
+    [84, 33, '#ffffff', 20],
+  ].map(([left, top, color, turn], i) =>
+    `<i class="${i % 3 === 0 ? 'dot' : ''}" style="left:${left}%;top:${top}%;background:${color};transform:rotate(${turn}deg)"></i>`).join('');
+  return `<div class="card fmt-card fmt-podium-card">
+    <div class="fmt-confetti" aria-hidden="true">${confetti}</div>
+    <div class="fmt-podium-head">
+      <span class="fmt-podium-trophy" aria-hidden="true">🏆</span>
+      <h2>Session podium</h2>
+    </div>
+    <div class="fmt-podium">
+      ${ordered.map(place => {
+        const entries = byPlace.get(place).entries.filter(x => x && x.player);
+        return `<div class="fmt-podium-place place-${place}" style="grid-column:${columns[place]}">
+        <div class="fmt-podium-winners${entries.length > 1 ? ' tied' : ''}">
+          <div class="fmt-podium-avatars">
+            ${entries.map(x => fmtAvatar(x.player)).join('')}
+            <span class="fmt-medal" aria-hidden="true">${medals[place] || '🏅'}</span>
+          </div>
+          ${entries.length > 1 ? '<span class="fmt-podium-tie">Tie</span>' : ''}
+          <div class="fmt-podium-names">${entries.map(x => `
+            <div class="fmt-podium-player"><strong>${esc(x.player.name || 'Player')}</strong>
+            <small>${esc(x.wins || 0)}–${esc(x.losses || 0)} · ${esc(fmtDiff(x.pointDiff))}</small></div>`).join('')}
+          </div>
+        </div>
+        <div class="fmt-podium-block"><span>${esc(placeNames[place] || place)}</span></div>
+      </div>`;
+      }).join('')}
+    </div>
+  </div>`;
+}
+function formatScorePanelHtml(m) {
+  const teamName = (team) => (team || []).map(p => esc((p && (p.firstName || (p.name || '').split(' ')[0])) || 'Player')).join(' &amp; ');
+  const a = m.scoreA === null || m.scoreA === undefined ? 11 : m.scoreA;
+  const b = m.scoreB === null || m.scoreB === undefined ? 0 : m.scoreB;
+  const stepper = (side, value, team) => `<div class="fmt-score-team">
+      <div class="fmt-score-names">${teamName(team)}</div>
+      <div class="fmt-stepper">
+        <button class="btn" type="button" data-format-step="${side}:-1" aria-label="One less point">−</button>
+        <input id="format-score-${side}-${esc(m.id)}" type="number" min="0" max="99" step="1" inputmode="numeric" value="${esc(value)}" aria-label="${side === 'a' ? 'First' : 'Second'} team score">
+        <button class="btn" type="button" data-format-step="${side}:1" aria-label="One more point">+</button>
+      </div>
+    </div>`;
+  return `<div class="fmt-score-panel">
+    ${stepper('a', a, m.teamA)}
+    <div class="fmt-vs">vs</div>
+    ${stepper('b', b, m.teamB)}
+    <button class="btn primary big" type="button" data-format-save-score="${esc(m.id)}">Save score</button>
+    <button class="btn linklike fmt-cancel" type="button" data-format-cancel-score>Cancel</button>
+    <p class="muted small fmt-score-note">This game moves everyone’s PPI. Anyone in it can veto it within 24 hours in My games.</p>
+  </div>`;
+}
+function formatMatchHtml(fs, round, m, isCurrent, isOrganizer, isOver) {
+  const players = [...(m.teamA || []), ...(m.teamB || [])].filter(Boolean);
+  const mine = !!(me && players.some(p => p.id === me.id));
+  const scored = m.scoreA !== null && m.scoreA !== undefined && m.scoreB !== null && m.scoreB !== undefined;
+  const vetoed = m.status === 'voided'; // backend: pending | counted | voided
+  const canEnter = !isOver && !vetoed && !scored && (isOrganizer || (mine && isCurrent));
+  const canFix = !isOver && !vetoed && scored && (isOrganizer || (mine && isCurrent));
+  const open = String(formatScoreOpenId) === String(m.id) && (canEnter || canFix);
+  return `<div class="fmt-court${mine ? ' mine' : ''}">
+    <div class="fmt-court-head"><h3>Court ${esc(m.courtNo)}${mine ? ' <span class="fmt-my-court">Your court</span>' : ''}</h3>
+      <span class="fmt-status${scored && !vetoed ? ' final' : ''}">${vetoed ? 'Vetoed' : scored ? 'Final' : 'Playing'}</span></div>
+    <div class="fmt-matchup">
+      <div class="fmt-team">${(m.teamA || []).map(fmtPlayerHtml).join('')}</div>
+      <div class="fmt-vs">vs</div>
+      <div class="fmt-team">${(m.teamB || []).map(fmtPlayerHtml).join('')}</div>
+    </div>
+    ${scored ? `<div class="fmt-final-score">${esc(m.scoreA)}–${esc(m.scoreB)}${vetoed ? '' : ' ✓'}<small>${vetoed ? 'Vetoed — PPI reversed' : 'Score in'}</small></div>` : ''}
+    ${open ? formatScorePanelHtml(m) : canEnter
+      ? `<button class="btn primary big" type="button" data-format-open-score="${esc(m.id)}">Enter score</button>`
+      : canFix ? `<button class="btn fmt-fix" type="button" data-format-open-score="${esc(m.id)}">Fix score</button>` : ''}
+  </div>`;
+}
+function formatRoundHtml(fs, round, isCurrent, isOrganizer, isOver) {
+  const matches = round.matches || [];
+  const total = round.total !== undefined ? round.total : matches.length;
+  const scoresIn = round.scoresIn !== undefined ? round.scoresIn : matches.filter(m => m.scoreA !== null && m.scoreA !== undefined).length;
+  const sitOuts = (round.sitOuts || []).filter(Boolean);
+  const unscored = matches.filter(m => m.scoreA === null || m.scoreA === undefined);
+  const swap = isCurrent && isOrganizer && !isOver && !round.complete && sitOuts.length && unscored.length ? `
+    <details class="fmt-swap"><summary>Swap a sitter in</summary>
+      <p class="muted small">For a mid-round departure, before that court’s score is entered.</p>
+      <label>Coming out<select id="format-swap-out">
+        ${unscored.flatMap(m => [...(m.teamA || []), ...(m.teamB || [])].filter(Boolean)
+          .map(p => `<option value="${esc(m.id)}:${esc(p.id)}">${esc(p.name || 'Player')} · Court ${esc(m.courtNo)}</option>`)).join('')}
+      </select></label>
+      <label>Sitter going in<select id="format-swap-in">
+        ${sitOuts.map(p => `<option value="${esc(p.id)}">${esc(p.name || 'Player')}</option>`).join('')}
+      </select></label>
+      <button class="btn" type="button" id="btn-format-swap">Make the swap</button>
+    </details>` : '';
+  return `<div class="fmt-round">
+    <div class="fmt-progress-line"><strong>${esc(scoresIn)} of ${esc(total)} scores in</strong>
+      <span class="muted small">${fmtPlural(matches.length, 'court')}</span></div>
+    <div class="fmt-progress" aria-hidden="true"><i style="width:${total ? Math.min(100, scoresIn / total * 100) : 0}%"></i></div>
+    ${matches.map(m => formatMatchHtml(fs, round, m, isCurrent, isOrganizer, isOver)).join('')}
+    ${sitOuts.length ? `<div class="fmt-sitouts"><strong>Sitting this round</strong>
+      <div>${sitOuts.map(fmtPlayerHtml).join('')}</div></div>` : ''}
+    ${swap}
+  </div>`;
+}
+
+function renderFormatSesh() {
+  const wrap = $('format-sesh-card');
+  if (!wrap) return;
+  const crew = currentCrew();
+  const fs = crewDetail && crewDetail.formatSesh;
+  if (!crew || !crewDetail || crewDetail.crew.id !== crew.id || !fs) {
+    wrap.classList.add('hidden'); wrap.innerHTML = ''; return;
+  }
+  wrap.classList.remove('hidden');
+  const isOrganizer = !!(me && fs.organizerId === me.id);
+  const isOver = !!(fs.isOver || crewDetail.crew.isOver);
+  const rounds = [...(fs.rounds || [])].sort((a, b) => a.roundNo - b.roundNo);
+  const current = rounds.find(r => r.roundNo === fs.currentRoundNo) || rounds[rounds.length - 1] || null;
+  const previous = current ? rounds.filter(r => r.roundNo !== current.roundNo) : [];
+  const label = formatLabel(fs.gameFormat, fs.formatLabel);
+  const target = Number(fs.roundsTarget) || 6;
+  const title = isOver ? 'Final standings'
+    : !current ? 'Ready when you are'
+    : `Round ${current.roundNo}${current.roundNo <= target ? ` of ${target}` : ''}`;
+  let body = '';
+
+  if (isOver) {
+    body += formatPodiumHtml(fs) + formatStandingsHtml(fs);
+    if (rounds.length) body += `<div class="card fmt-card"><details class="fmt-previous">
+      <summary>All rounds</summary>${rounds.map(r => `<h3 class="fmt-old-round">Round ${esc(r.roundNo)}</h3>
+      ${formatRoundHtml(fs, r, false, isOrganizer, true)}`).join('')}</details></div>`;
+    if (!rounds.length) body += '<div class="card fmt-card"><p class="muted">This sesh ended before a round was started.</p></div>';
+    else if (!(fs.standings || []).some(x => Number(x.games) > 0)) body = '<div class="card fmt-card"><p class="muted">No counted games, so there is no podium or final standings.</p></div>' + body;
+  } else if (!current) {
+    body += isOrganizer
+      ? formatRosterHtml(fs, crew, 'first', 1)
+      : `<div class="card fmt-card"><h2>Waiting for Round 1</h2>
+         <p class="muted">The organizer will check who’s here and start the first round. Tap Refresh when they do — your court will show up right here.</p></div>`;
+  } else {
+    body += `<div class="card fmt-card">${formatRoundHtml(fs, current, true, isOrganizer, false)}</div>`;
+    body += formatStandingsHtml(fs);
+    if (current.complete) {
+      const next = current.roundNo + 1;
+      const targetNote = current.roundNo >= target
+        ? `That’s your ${target}-round target. Keep going if the courts are still yours, or wrap it up below.`
+        : `${target} rounds is only a target — stop after any round, or keep going past it.`;
+      body += isOrganizer
+        ? `<p class="fmt-target-note">${esc(targetNote)}</p>` + formatRosterHtml(fs, crew, 'next', next)
+        : `<div class="card fmt-card"><h2>Round ${esc(current.roundNo)} is in</h2>
+           <p class="muted">Waiting for the organizer to start Round ${esc(next)} or wrap up the sesh. ${esc(targetNote)}</p></div>`;
+    }
+    if (previous.length) body += `<div class="card fmt-card"><details class="fmt-previous"${previous.some(r => (r.matches || []).some(m => String(m.id) === String(formatScoreOpenId))) ? ' open' : ''}>
+      <summary>Previous rounds</summary>${previous.map(r => `<h3 class="fmt-old-round">Round ${esc(r.roundNo)}</h3>
+      ${formatRoundHtml(fs, r, false, isOrganizer, false)}`).join('')}</details></div>`;
+  }
+
+  wrap.innerHTML = `<div class="card fmt-card fmt-head">
+      <div class="fmt-eyebrow">${formatIconHtml(fs.gameFormat)} ${esc(label)}</div>
+      <div class="fmt-head-row"><h1>${esc(title)}</h1>
+        <button class="btn fmt-refresh" type="button" id="btn-format-refresh">↻ Refresh</button></div>
+      <p class="muted small">${fmtPlural(Number(fs.courtCount) || 1, 'court')} · ${esc(target)}-round target · every game moves PPI</p>
+      ${isOrganizer && !isOver ? '<button class="btn linklike" type="button" id="btn-format-end-scroll">Done playing? End the sesh in the breakdown below</button>' : ''}
+    </div>${body}`;
+  wireFormatSesh(fs, crew);
+}
+
+function updateFormatMath(fs) {
+  if (!formatRosterState) return;
+  const math = formatMath(fs, formatRosterState.selected.size);
+  const line = $('format-math');
+  if (line) line.textContent = math.text + (math.problem ? ` · ${math.problem}` : '');
+  const start = $('btn-format-start-round');
+  if (start) start.disabled = !!math.problem || formatBusy;
+}
+async function formatAction(work, success) {
+  if (formatBusy) return;
+  formatBusy = true;
+  try {
+    await work();
+    formatScoreOpenId = null;
+    await refreshAll();
+    if (success) toast(success);
+  } catch (e) { toast(e.message); }
+  finally { formatBusy = false; }
+}
+function wireFormatSesh(fs, crew) {
+  const wrap = $('format-sesh-card');
+  if (!wrap) return;
+  const refresh = $('btn-format-refresh');
+  if (refresh) refresh.addEventListener('click', async () => {
+    refresh.disabled = true; refresh.textContent = 'Refreshing…';
+    try { await refreshAll(); } catch (e) { toast(e.message); refresh.disabled = false; refresh.textContent = '↻ Refresh'; }
+  });
+  const endScroll = $('btn-format-end-scroll');
+  if (endScroll) endScroll.addEventListener('click', () => {
+    const card = $('sesh-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  wrap.querySelectorAll('[data-format-player]').forEach(box => box.addEventListener('change', () => {
+    const id = Number(box.dataset.formatPlayer);
+    if (box.checked) formatRosterState.selected.add(id); else formatRosterState.selected.delete(id);
+    updateFormatMath(fs);
+  }));
+  const query = $('format-walkup-query');
+  if (query) query.addEventListener('input', () => {
+    clearTimeout(formatWalkupTimer);
+    formatWalkupTimer = setTimeout(async () => {
+      const q = query.value.trim();
+      const results = $('format-walkup-results'), msg = $('format-walkup-msg');
+      if (!results || !msg) return;
+      if (!q) { results.innerHTML = ''; msg.textContent = ''; return; }
+      try {
+        const d = await api(`/api/players/search?by=${me.id}&q=${encodeURIComponent(q)}`);
+        const known = new Set(formatRosterState.players.map(p => p.id));
+        const found = (d.results || []).filter(p => p && !known.has(p.id));
+        results.innerHTML = found.map(p => `<div class="fmt-walkup-row">${fmtPlayerHtml(p)}
+          <button class="btn" type="button" data-format-walkup="${esc(p.id)}">Add</button></div>`).join('');
+        msg.textContent = found.length ? '' : 'No other PPI player matches that name. A walk-up needs their own PPI card first.';
+        results.querySelectorAll('[data-format-walkup]').forEach(btn => btn.addEventListener('click', () => {
+          const p = found.find(x => String(x.id) === btn.dataset.formatWalkup);
+          if (!p) return;
+          formatRosterState.players.push(p);
+          formatRosterState.selected.add(p.id);
+          renderFormatSesh();
+        }));
+      } catch (e) { msg.textContent = e.message; }
+    }, 250);
+  });
+  const start = $('btn-format-start-round');
+  if (start) start.addEventListener('click', () => formatAction(async () => {
+    start.disabled = true;
+    await api(`/api/crews/${crew.id}/format/start-round`, {
+      method: 'POST',
+      body: { playerId: me.id, playerIds: [...formatRosterState.selected] },
+    });
+    formatRosterState = null;
+  }, 'Round started — check your court!'));
+  wrap.querySelectorAll('[data-format-open-score]').forEach(btn => btn.addEventListener('click', () => {
+    formatScoreOpenId = btn.dataset.formatOpenScore;
+    renderFormatSesh();
+  }));
+  wrap.querySelectorAll('[data-format-cancel-score]').forEach(btn => btn.addEventListener('click', () => {
+    formatScoreOpenId = null;
+    renderFormatSesh();
+  }));
+  wrap.querySelectorAll('[data-format-step]').forEach(btn => btn.addEventListener('click', () => {
+    const [side, delta] = btn.dataset.formatStep.split(':');
+    const input = $(`format-score-${side}-${formatScoreOpenId}`);
+    if (input) input.value = Math.max(0, Math.min(99, (Number(input.value) || 0) + Number(delta)));
+  }));
+  wrap.querySelectorAll('[data-format-save-score]').forEach(btn => btn.addEventListener('click', () => {
+    const matchId = btn.dataset.formatSaveScore;
+    const scoreA = Number($(`format-score-a-${matchId}`).value);
+    const scoreB = Number($(`format-score-b-${matchId}`).value);
+    if (!Number.isInteger(scoreA) || !Number.isInteger(scoreB) || scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
+      toast('Scores need to be whole numbers from 0 to 99.'); return;
+    }
+    if (scoreA === scoreB) { toast('A pickleball game can’t end in a tie — play one more point.'); return; }
+    formatAction(async () => {
+      btn.disabled = true;
+      await api(`/api/crews/${crew.id}/format/matches/${encodeURIComponent(matchId)}/score`, {
+        method: 'POST', body: { playerId: me.id, scoreA, scoreB },
+      });
+    }, 'Score in — PPI updated.');
+  }));
+  const swap = $('btn-format-swap');
+  if (swap) swap.addEventListener('click', () => {
+    const [matchId, outPlayerId] = $('format-swap-out').value.split(':');
+    const inPlayerId = Number($('format-swap-in').value);
+    formatAction(async () => {
+      swap.disabled = true;
+      await api(`/api/crews/${crew.id}/format/matches/${encodeURIComponent(matchId)}/swap`, {
+        method: 'POST', body: { playerId: me.id, outPlayerId: Number(outPlayerId), inPlayerId },
+      });
+    }, 'Swap made.');
+  });
+}
+
 function renderSesh() {
   const card = $('sesh-card');
   if (!card) return;
@@ -1554,7 +2003,9 @@ function renderSesh() {
     ? `This sesh is over — final stats from ${sa.games} game${sa.games === 1 ? '' : 's'}. It comes off your page on its own 24 hours after play ended.`
     : `${sa.games} game${sa.games === 1 ? '' : 's'} so far — the breakdown updates as you play.`;
   if (!sa.games) {
-    $('sesh-awards').innerHTML = '<p class="muted">No games yet — log the first one and the breakdown starts taking shape.</p>';
+    $('sesh-awards').innerHTML = crewDetail.formatSesh
+      ? '<p class="muted">No scores yet — the breakdown starts taking shape when the first court finishes.</p>'
+      : '<p class="muted">No games yet — log the first one and the breakdown starts taking shape.</p>';
   } else {
     const lines = [];
     if (sa.pimp) lines.push(`<div class="award-line"><span class="award-tag">🏆 Pickle P.I.M.P.</span>${whoHtml(sa.pimp.playerId, sa.pimp.name)}<span class="surge-net-sm">+${fmt(sa.pimp.net)}</span></div>`);
@@ -1581,6 +2032,7 @@ function renderCrew() {
     $('invite-crew-name').textContent = 'a crew';
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet — add one from the crew menu.</p>';
     $('activity').innerHTML = '';
+    renderFormatSesh();
     renderSesh();
     renderSurge();
     renderPickles();
@@ -1598,7 +2050,9 @@ function renderCrew() {
     (crew.kind === 'sesh' ? (crew.isOver ? ' • over • final stats' : ' • live') : '') +
     (crew.createdBy === (me && me.id) ? ' • you started it' : '') +
     ` • join code ${crew.joinCode}`;
-  $('btn-log-this-crew').classList.toggle('hidden', crew.kind === 'sesh' && crew.seshStatus !== 'live');
+  $('btn-log-this-crew').classList.toggle('hidden',
+    !!crewDetail.formatSesh || (crew.kind === 'sesh' && crew.seshStatus !== 'live'));
+  renderFormatSesh();
   renderSesh();
   renderSurge();
   renderPickles();
@@ -2089,6 +2543,7 @@ function openPlan(fromView = 'home') {
     $('plan-spots').value = '8';
   }
   $('plan-error').classList.add('hidden');
+  updatePlanFormatPanel();
   switchView('plan');
 }
 
@@ -2099,6 +2554,10 @@ async function createSession() {
   const date = $('plan-date').value, start = $('plan-start').value, end = $('plan-end').value;
   const location = $('plan-location').value.trim();
   const spots = Number($('plan-spots').value);
+  const courtCount = Number($('plan-court-count').value);
+  const gameFormat = selectedPlanFormat();
+  const roundsTarget = Number($('plan-rounds-target').value);
+  const showPodium = gameFormat !== 'open_play' && $('plan-show-podium').checked;
   if (!date || !start || !end) return fail('Pick a date and a start and end time.');
   if (!location) return fail('Where are you playing? Add a location.');
   // Date + time are the creator's local wall clock; this converts to UTC.
@@ -2108,6 +2567,9 @@ async function createSession() {
   if (endsAt <= startsAt) return fail('The end time needs to be after the start time.');
   if (startsAt.getTime() <= Date.now()) return fail('That start time has already passed — pick a time in the future.');
   if (!Number.isInteger(spots) || spots < 2 || spots > 64) return fail('Spots needs to be a whole number from 2 to 64.');
+  if (!Number.isInteger(courtCount) || courtCount < 1 || courtCount > 16) return fail('Courts needs to be a whole number from 1 to 16.');
+  if (gameFormat === 'king_of_court' && courtCount < 2) return fail('King of the Court needs at least 2 courts.');
+  if (gameFormat !== 'open_play' && (!Number.isInteger(roundsTarget) || roundsTarget < 1 || roundsTarget > 20)) return fail('Rounds needs to be a whole number from 1 to 20.');
   const btn = $('btn-create-session');
   btn.disabled = true;
   try {
@@ -2123,11 +2585,18 @@ async function createSession() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         spots,
         courtsReserved: $('plan-courts').value === 'yes',
+        courtCount,
+        gameFormat,
+        roundsTarget: gameFormat === 'open_play' ? 6 : roundsTarget,
+        showPodium,
         crewId: $('plan-crew').value ? Number($('plan-crew').value) : null,
       },
     });
     for (const id of ['plan-title', 'plan-date', 'plan-location', 'plan-note']) $(id).value = '';
     $('plan-courts').value = 'no'; $('plan-crew').value = '';
+    $('plan-court-count').value = '2'; $('plan-rounds-target').value = '6'; $('plan-show-podium').checked = true;
+    document.querySelector('input[name="plan-game-format"][value="open_play"]').checked = true;
+    updatePlanFormatPanel();
     await loadMySessions(); renderUpcoming();
     toast('Sesh created — share the invite link!');
     sessionBackView = planBackView;
@@ -2250,7 +2719,15 @@ function renderSession() {
     }
   }
 
-  const details = `
+  const sessFormat = s.gameFormat || 'open_play';
+  const formatDetails = `
+    <div class="sess-detail"><span class="label">Game format</span>
+      <span class="value">${formatIconHtml(sessFormat)} ${esc(formatLabel(sessFormat, s.formatLabel))}</span></div>
+    ${s.courtCount ? `<div class="sess-detail"><span class="label">Courts</span><span class="value">${esc(s.courtCount)}</span></div>` : ''}
+    ${sessFormat !== 'open_play' ? `<div class="sess-detail"><span class="label">Rounds</span><span class="value">${esc(s.roundsTarget || 6)}-round target</span></div>
+    <div class="sess-detail"><span class="label">Session podium</span><span class="value">${s.showPodium ? '1st, 2nd and 3rd' : 'Off'}</span></div>
+    <p class="sess-format-note">Matchups don’t use PPI. Every game still moves everyone’s PPI.</p>` : ''}`;
+  const details = formatDetails + `
     <div class="sess-detail"><span class="label">Courts reserved</span>
       ${s.courtsReserved ? '<span class="sess-pill">Yes</span>' : '<span class="value">No</span>'}</div>
     ${s.organizer ? `<div class="sess-detail"><span class="label">Organizer</span>
@@ -2515,6 +2992,8 @@ function wireEvents() {
   $('btn-plan-sesh-crews').addEventListener('click', () => openPlan('crew'));
   $('btn-plan-back').addEventListener('click', () => switchView(planBackView));
   $('btn-create-session').addEventListener('click', createSession);
+  document.querySelectorAll('input[name="plan-game-format"]').forEach(r =>
+    r.addEventListener('change', updatePlanFormatPanel));
   $('session-modal-no').addEventListener('click', () => {
     pendingSessionAction = null;
     $('session-modal').classList.add('hidden');
