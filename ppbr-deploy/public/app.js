@@ -35,7 +35,7 @@ let mySessions = [];          // scheduled sessions I'm in / waitlisted for (Hom
 let currentSession = null;    // session currently open in the session view
 let sessionPollTimer = null;  // 10s live-spots poll, only while the session view is open
 let sessionBusy = false;      // a join/leave/cancel/start request is in flight
-let pendingSessionAction = null; // 'leave' | 'cancel' awaiting the confirm modal
+let pendingSessionAction = null; // 'decline' | 'cancel' awaiting the confirm modal
 
 /* ---- Add to Home Screen (install) ---- */
 let deferredInstall = null;
@@ -416,7 +416,7 @@ function showOnboarding() {
     // sesh preview to tap "I'm in" for real — never auto-joined.
     $('join-banner').classList.remove('hidden');
     $('join-banner-text').textContent =
-      `You need a player card to grab a spot. Create one below — or open yours under Welcome back — and we'll bring you right back to the sesh. (${DISCLAIMER_SHORT})`;
+      `You need a player card to say I'm in or I'm out. Create one below — or open yours under Welcome back — and we'll bring you right back to the sesh. (${DISCLAIMER_SHORT})`;
     const createCard = $('ob-create').closest('.card');
     const welcomeCard = document.querySelector('.card.welcome');
     if (createCard && welcomeCard) welcomeCard.parentNode.insertBefore(createCard, welcomeCard);
@@ -1817,7 +1817,7 @@ async function shareUrlOnly(url) {
    this client check covers time passing while the app sits open.
    endsAt is UTC, so the comparison is timezone-proof. */
 function isUpcomingSession(s) {
-  return !!s && !s.cancelledAt && !s.startedEndedAt &&
+  return !!s && !s.cancelledAt && !s.startedEndedAt && s.myStatus !== 'declined' &&
     new Date(s.endsAt).getTime() > Date.now();
 }
 
@@ -2043,7 +2043,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 function renderSession() {
   const s = currentSession;
   if (!s) return;
-  const confirmed = s.confirmed || [], waitlist = s.waitlist || [];
+  const confirmed = s.confirmed || [], waitlist = s.waitlist || [], declined = s.declined || [];
   const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : confirmed.length;
   const left = s.spotsLeft !== null && s.spotsLeft !== undefined ? s.spotsLeft : Math.max(0, s.spots - count);
   const cancelled = !!s.cancelledAt, started = !!s.startedCrewId;
@@ -2074,6 +2074,28 @@ function renderSession() {
       <div><h1>You're on the waitlist</h1><p>${pos ? `#${pos} in line. ` : ''}Check back here if a spot opens — PPI can't text you yet, so this page is the latest.</p></div></div>`;
   }
 
+  /* I'm in / I'm out at the VERY TOP of the card (Larry, Dec 10, 2026):
+     one clear RSVP, with who's in still right below on the same page.
+     Decline is persisted server-side; either choice can be changed
+     while the sesh is still on. The organizer hosts — no Decline for
+     them, they cancel instead. Cancelled/ended: no RSVP at all. */
+  let rsvp = '';
+  if (!cancelled && !ended) {
+    if (s.isOrganizer) {
+      rsvp = `<div class="sess-rsvp host"><button class="sess-rsvp-btn join selected" type="button" disabled aria-pressed="true">✓ You're hosting</button></div>`;
+    } else {
+      const joinSel = s.myStatus === 'confirmed' || s.myStatus === 'waitlisted';
+      const decSel = s.myStatus === 'declined';
+      const joinLabel = s.myStatus === 'confirmed' ? "✓ I'm in"
+        : s.myStatus === 'waitlisted' ? '✓ On waitlist'
+        : left > 0 ? "✓ I'm in" : '✓ Waitlist';
+      rsvp = `<div class="sess-rsvp">
+        <button class="sess-rsvp-btn join${joinSel ? ' selected' : ''}" type="button" data-sess="join" aria-pressed="${joinSel}"${joinSel ? ' disabled' : ''}>${joinLabel}</button>
+        <button class="sess-rsvp-btn decline${decSel ? ' selected' : ''}" type="button" data-sess="decline" aria-pressed="${decSel}"${decSel ? ' disabled' : ''}>✕ I'm out</button>
+      </div>`;
+    }
+  }
+
   const details = `
     <div class="sess-detail"><span class="label">Courts reserved</span>
       ${s.courtsReserved ? '<span class="sess-pill">Yes</span>' : '<span class="value">No</span>'}</div>
@@ -2090,7 +2112,7 @@ function renderSession() {
   } else if (!cancelled && started) {
     if (me && (s.isOrganizer || s.myStatus === 'confirmed')) {
       actions = `<button class="btn primary sess-btn" type="button" data-sess="open">Open the sesh</button>`;
-    }
+    } else actions = shareLinks;
   } else if (!cancelled && amConfirmed) {
     if (isSessionGameDay(s)) {
       actions += `<button class="btn primary sess-btn" type="button" data-sess="start">⚡ Start the sesh</button>`;
@@ -2100,20 +2122,18 @@ function renderSession() {
       <button class="btn secondary sess-btn" type="button" data-sess="share">Share invite</button>
       ${s.isOrganizer ? '<div class="sess-linkrow"><button type="button" data-sess="copy">Copy link</button></div>' : ''}
       <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>
-      ${s.isOrganizer
-        ? '<button class="sess-cant" type="button" data-sess="cancel">Cancel sesh</button>'
-        : '<button class="sess-cant" type="button" data-sess="leave">Can\'t make it</button>'}`;
+      ${s.isOrganizer ? '<button class="sess-cant" type="button" data-sess="cancel">Cancel sesh</button>' : ''}`;
   } else if (!cancelled && s.myStatus === 'waitlisted') {
     actions = `${shareLinks}
-      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>
-      <button class="sess-cant" type="button" data-sess="leave">Leave the waitlist</button>`;
+      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>`;
   } else if (!cancelled) {
-    actions = `<button class="btn primary sess-btn" type="button" data-sess="join">${left > 0 ? "I'm in" : 'Join waitlist'}</button>${shareLinks}`;
+    actions = shareLinks; // the RSVP lives at the top — no duplicate join button
   }
 
   $('session-wrap').innerHTML = `
     ${me ? '<button class="btn sess-back" type="button" data-sess="home">← Home</button>' : ''}
     <div class="card sess-card">
+      ${rsvp}
       ${banner}
       <div class="sess-eyebrow">${esc(eyebrow)}</div>
       <div class="sess-title${banner ? ' smaller' : ''}">${esc(sessTitle(s))}</div>
@@ -2135,6 +2155,9 @@ function renderSession() {
       ${waitlist.length ? `
         <div class="sess-section-head"><h2>Waitlist</h2><span>${waitlist.length} waiting</span></div>
         <div class="sess-roster">${waitlist.map((p, i) => sessTile(p, i + 1)).join('')}</div>` : ''}
+      ${declined.length ? `
+        <div class="sess-section-head"><h2>Out</h2><span>${declined.length}</span></div>
+        <p class="sess-declined">${declined.map(p => esc(p.name)).join(' · ')}</p>` : ''}
       ${actions}
     </div>`;
 
@@ -2158,28 +2181,33 @@ function sessionButton(what) {
       .catch(() => toast(url));
     return;
   }
-  if (what === 'join' && !me) {
+  if ((what === 'join' || what === 'decline') && !me) {
     // No card yet: remember the sesh, send them through create / Welcome
     // back, and showApp brings them back to this preview afterwards.
     localStorage.setItem('ppbr_pending_sesh', s.token);
     showOnboarding();
     return;
   }
-  if (what === 'leave' || what === 'cancel') {
+  // Declining with no spot at stake is one tap; giving up a confirmed
+  // spot or a waitlist place asks first, like every destructive tap.
+  if (what === 'decline' && s.myStatus !== 'confirmed' && s.myStatus !== 'waitlisted') {
+    sessionAction('decline'); return;
+  }
+  if (what === 'decline' || what === 'cancel') {
     pendingSessionAction = what;
     $('session-modal-title').textContent = what === 'cancel' ? 'Cancel this sesh?'
-      : s.myStatus === 'waitlisted' ? 'Leave the waitlist?' : "Can't make it?";
+      : s.myStatus === 'waitlisted' ? "I'm out — leave the waitlist?" : "I'm out?";
     $('session-modal-text').textContent = what === 'cancel'
       ? 'Are you sure you want to cancel this sesh? Everyone\'s spots will be released, and the invite link will show it as cancelled.'
       : s.myStatus === 'waitlisted'
-        ? 'Are you sure? You\'ll lose your place in line.'
-        : 'Are you sure you can\'t make it? Your spot will open up for someone else.';
+        ? 'Are you sure? You\'ll lose your place in line. You can join again later if there is room.'
+        : 'Are you sure you can\'t make it? Your spot will open up for someone else. You can join again later if there is room.';
     $('session-modal-yes').textContent = what === 'cancel' ? 'Yes, cancel the sesh' : 'Yes';
     $('session-modal').classList.remove('hidden');
     return;
   }
   if (what === 'open') { openStartedSesh(s.startedCrewId); return; }
-  sessionAction(what); // join | start
+  sessionAction(what); // join | decline | start
 }
 
 async function sessionAction(action) {
@@ -2200,6 +2228,7 @@ async function sessionAction(action) {
     }
     renderSession();
     if (action === 'join') toast(currentSession.myStatus === 'waitlisted' ? "You're on the waitlist." : "You're in!");
+    if (action === 'decline') toast("You're out — it's off your Home screen.");
     if (action === 'cancel') toast('Sesh cancelled.');
   } catch (e) {
     sessionBusy = false;
