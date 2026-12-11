@@ -4,12 +4,14 @@
  * Express + SQLite (node:sqlite). Serves the mobile web UI from /public and a
  * small JSON API. Single service; listens on process.env.PORT (default 3000).
  */
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { db, nowIso } = require('./lib/db');
 const { computeDeltas, round3 } = require('./lib/engine');
+const { escXml, formatSessionWhen, renderInvitePng, renderJoinInvitePng, renderCrewInvitePng } = require('./lib/session-invite');
 
 const app = express();
 app.use(express.json({ limit: '4mb' }));
@@ -1820,9 +1822,132 @@ app.get('/api/qr', async (req, res) => {
   }
 });
 
+/* ---------------- invite share previews ----------------
+ * A texted invite link previews as its OWN picture (Larry, Dec 10,
+ * 2026) — same badge card for all three: a scheduled sesh
+ * (/sesh/:token, title/date/location/host, NO spot count: spots are
+ * live on the page and previews get cached), general PPI sign-up
+ * (/join), and a crew (/join/:code, crew name built in). Unknown
+ * tokens/codes and any render failure fall back to the generic PPI
+ * card, never an error page. */
+
+const invitePngCache = new Map(); // details-key -> PNG; details rarely change
+function sendInvitePng(res, key, render) {
+  try {
+    let png = invitePngCache.get(key);
+    if (!png) {
+      png = render();
+      if (invitePngCache.size >= 100) invitePngCache.clear();
+      invitePngCache.set(key, png);
+    }
+    res.set('Cache-Control', 'public, max-age=300');
+    res.type('png').send(png);
+  } catch (e) {
+    console.error('invite image render failed:', e && e.message);
+    res.sendFile(path.join(__dirname, 'public', 'og-image.png'));
+  }
+}
+
+let indexTemplate = null;
+function requestOrigin(req) {
+  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  return `${proto === 'http' ? 'http' : 'https'}://${req.get('host')}`;
+}
+function sendPreviewPage(res, { title, description, url, image }) {
+  try {
+    if (!indexTemplate) {
+      indexTemplate = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    }
+    const setMeta = (html, attr, key, value) => html.replace(
+      new RegExp(`(<meta ${attr}="${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}" content=")[^"]*(">)`),
+      `$1${escXml(value)}$2`);
+    let html = indexTemplate.replace(/<title>[^<]*<\/title>/, `<title>${escXml(title)}</title>`);
+    html = setMeta(html, 'name', 'description', description);
+    html = setMeta(html, 'property', 'og:title', title);
+    html = setMeta(html, 'property', 'og:description', description);
+    html = setMeta(html, 'property', 'og:url', url);
+    html = setMeta(html, 'property', 'og:image', image);
+    html = setMeta(html, 'name', 'twitter:title', title);
+    html = setMeta(html, 'name', 'twitter:description', description);
+    html = setMeta(html, 'name', 'twitter:image', image);
+    res.type('html').send(html);
+  } catch (e) {
+    console.error('invite preview page failed:', e && e.message);
+    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  }
+}
+
+function sessionInviteDetails(s) {
+  const organizer = getPlayer(s.created_by);
+  return {
+    title: (s.title && s.title.trim()) || 'Pickup sesh',
+    when: formatSessionWhen(s),
+    location: s.location || '',
+    host: organizer ? organizer.name : '',
+    cancelled: !!s.cancelled_at,
+  };
+}
+
+app.get('/sesh/:token/invite.png', (req, res) => {
+  const s = sessionByToken(req.params.token);
+  if (!s) return res.sendFile(path.join(__dirname, 'public', 'og-image.png'));
+  const details = sessionInviteDetails(s);
+  sendInvitePng(res, `sesh:${JSON.stringify(details)}`, () => renderInvitePng(details));
+});
+
+app.get('/sesh/:token', (req, res) => {
+  const s = sessionByToken(req.params.token);
+  if (!s) return res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  const d = sessionInviteDetails(s);
+  const url = `${requestOrigin(req)}/sesh/${encodeURIComponent(s.token)}`;
+  sendPreviewPage(res, {
+    title: d.cancelled ? `This sesh was cancelled — ${d.title}` : `You’re invited to the sesh! ${d.title}`,
+    description: `${d.when}${d.location ? ` · ${d.location}` : ''}. ` +
+      (d.cancelled ? 'This sesh was cancelled.' : 'Tap to claim your spot.'),
+    url, image: `${url}/invite.png`,
+  });
+});
+
+/* General sign-up invite: you're being invited to PPI itself. */
+app.get('/join/invite.png', (req, res) => {
+  sendInvitePng(res, 'join:general', () => renderJoinInvitePng());
+});
+app.get('/join', (req, res) => {
+  const url = `${requestOrigin(req)}/join`;
+  sendPreviewPage(res, {
+    title: 'You’re invited to PPI!',
+    description: 'The rating system built for pickup pickleball. Tap to create your player card.',
+    url, image: `${url}/invite.png`,
+  });
+});
+
+/* Crew invite: this particular crew, by name, on PPI. A Quick Pickle
+   Sesh join code says sesh instead, and an ended one says so. */
+const crewByJoinCode = (code) =>
+  db.prepare('SELECT * FROM crews WHERE UPPER(join_code) = UPPER(?)').get(String(code || '').trim());
+
+app.get('/join/:code/invite.png', (req, res) => {
+  const crew = crewByJoinCode(req.params.code);
+  if (!crew) return res.sendFile(path.join(__dirname, 'public', 'og-image.png'));
+  const details = { name: crew.name, kind: crew.kind || 'crew', ended: !!crew.ended_at };
+  sendInvitePng(res, `crew:${JSON.stringify(details)}`, () => renderCrewInvitePng(details));
+});
+app.get('/join/:code', (req, res) => {
+  const crew = crewByJoinCode(req.params.code);
+  if (!crew) return res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  const sesh = crew.kind === 'sesh';
+  const url = `${requestOrigin(req)}/join/${encodeURIComponent(crew.join_code)}`;
+  sendPreviewPage(res, {
+    title: crew.ended_at ? `This sesh has ended — ${crew.name}`
+      : `You’re invited to the ${sesh ? 'sesh' : 'crew'}! ${crew.name}`,
+    description: `${crew.name} on PPI — Pickup Pickleball Index. ` +
+      (crew.ended_at ? 'This sesh has ended.' : `Tap to join the ${sesh ? 'sesh' : 'crew'}.`),
+    url, image: `${url}/invite.png`,
+  });
+});
+
 /* ---------------- pages ---------------- */
 
-app.get('/join/:code', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
