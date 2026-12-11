@@ -9,7 +9,8 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
-const { db, nowIso } = require('./lib/db');
+const { db, DB_PATH, nowIso } = require('./lib/db');
+const { createBackupManager, backupTokenAuthorized } = require('./lib/backup');
 const { computeDeltas, round3 } = require('./lib/engine');
 const { FORMAT_LABELS, GAME_FORMATS, buildRound } = require('./lib/formats');
 const { escXml, formatSessionWhen, renderInvitePng, renderJoinInvitePng, renderCrewInvitePng } = require('./lib/session-invite');
@@ -18,6 +19,7 @@ const app = express();
 app.use(express.json({ limit: '4mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+const backups = createBackupManager({ db, dbPath: DB_PATH });
 const VETO_WINDOW_MS = 24 * 60 * 60 * 1000; // 24h from when the score is ENTERED
 const SESH_KEEP_MS = 24 * 60 * 60 * 1000; // an over sesh stays for final stats, then clutter goes
 
@@ -751,6 +753,55 @@ app.post('/api/admin/feedback-list', (req, res) => {
   res.json({ feedback: rows });
 });
 
+/* ---------------- database backups (Larry, Dec 11, 2026) --------------
+ * Daily verified SQLite copies live beside the DB on the persistent disk.
+ * Downloads contain phones/photos, so unlike the pilot's phone-gated admin
+ * endpoints these require PPBR_BACKUP_TOKEN (32+ chars) as a Bearer header.
+ * Without that env var they are 404 — backups still run, nothing is exposed. */
+function requireBackupToken(req, res) {
+  const authorized = backupTokenAuthorized(req.get('authorization'));
+  if (authorized === null) { bad(res, 404, 'Not found.'); return false; }
+  if (!authorized) {
+    res.set('WWW-Authenticate', 'Bearer');
+    bad(res, 401, 'Unauthorized.');
+    return false;
+  }
+  res.set('Cache-Control', 'no-store');
+  return true;
+}
+
+app.get('/api/admin/backup/status', (req, res) => {
+  if (!requireBackupToken(req, res)) return;
+  backups.backupIfDue();
+  res.json(backups.status());
+});
+
+// The daily offsite pull calls this first, so it never copies a copy that
+// is almost a day old just because the boot/interval clock has not ticked.
+app.post('/api/admin/backup', (req, res) => {
+  if (!requireBackupToken(req, res)) return;
+  if (!backups.createBackup()) return bad(res, 503, 'Backup failed; see server log.');
+  res.status(201).json(backups.status());
+});
+
+app.get('/api/admin/backup/latest', (req, res) => {
+  if (!requireBackupToken(req, res)) return;
+  const backup = backups.backupIfDue();
+  if (!backup) return bad(res, 503, 'No verified backup is available.');
+  let bytes;
+  try { bytes = fs.readFileSync(backup.path); } catch {
+    return bad(res, 503, 'No verified backup is available.');
+  }
+  res.set({
+    'Content-Type': 'application/vnd.sqlite3',
+    'Content-Length': String(bytes.length),
+    'Content-Disposition': `attachment; filename="${backup.name}"`,
+    'X-Backup-Created-At': backup.createdAt.toISOString(),
+    'X-Backup-SHA256': crypto.createHash('sha256').update(bytes).digest('hex'),
+  });
+  res.send(bytes);
+});
+
 /* ---------------- crew join / roster ---------------- */
 
 /* Sesh lifecycle (Larry, Dec 10, 2026). A sesh is one outing, not a
@@ -952,16 +1003,42 @@ function playerCrews(playerId) {
 /* The sesh(es) a player is in RIGHT NOW (Larry, Dec 11, 2026: the big
    Log game button should take them directly to the sesh they are
    currently in). Built from playerCrews, so membership, hidden-from-
-   my-page and expiry are already honoured, and seshStatus is the one
-   lifecycle above: an immediate sesh not ended, a scheduled sesh once
-   it has gone live (auto-start, one hour before) and still in progress
-   -- including a format sesh with rounds under way past its scheduled
-   end. Future, over, cancelled and expired seshes are never here.
-   Most recently started/created first, so the button's direct jump is
-   the sesh they most likely just walked onto a court for. */
+   my-page and expiry are already honoured. "Live" alone is too loose
+   for a direct jump, though: Larry's solo "Test" sesh was live and
+   hijacked Log game the same day. Current FOR LOGGING means one of:
+   - format rounds actually under way (including past a scheduled end);
+   - a scheduled sesh inside its window, from the one-hour auto-start
+     lead through its scheduled end (a manual start days early is not
+     "right now");
+   - an immediate Open Play sesh with at least four active members and
+     activity in the last eight hours (creation or a counted game).
+   An unstarted quick format, a solo/empty sesh, and a stale ad hoc
+   sesh stay in the normal picker; they just never grab the button.
+   Future, over, cancelled and expired seshes are never here. Most
+   recently started/created first. */
+const CURRENT_OPEN_SESH_MS = 8 * 60 * 60 * 1000;
+function isCurrentForLog(c, now = Date.now()) {
+  if (c.kind !== 'sesh' || c.seshStatus !== 'live') return false;
+  const session = sessionForStartedCrew(c.id);
+  if (session && isFormatSession(session) && formatRoundsStarted(session.id)) return true;
+  if (session && !session.is_quick) {
+    return now >= new Date(session.starts_at).getTime() - SESSION_AUTO_START_LEAD_MS &&
+      now < new Date(session.ends_at).getTime();
+  }
+  if (session) return false; // quick format, no round drawn yet
+  const active = db.prepare(
+    `SELECT COUNT(*) AS n FROM crew_members m JOIN players p ON p.id = m.player_id
+     WHERE m.crew_id = ? AND p.removed_at IS NULL`).get(c.id).n;
+  if (active < 4) return false;
+  const last = db.prepare(
+    "SELECT MAX(created_at) AS at FROM games WHERE crew_id = ? AND status = 'counted'").get(c.id);
+  const basis = Math.max(new Date(c.createdAt).getTime(),
+    last && last.at ? new Date(last.at).getTime() : 0);
+  return now - basis <= CURRENT_OPEN_SESH_MS;
+}
 function currentSeshes(crews) {
   return (crews || [])
-    .filter(c => c.kind === 'sesh' && c.seshStatus === 'live')
+    .filter(c => isCurrentForLog(c))
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id - a.id);
 }
 
@@ -3162,6 +3239,10 @@ app.get('*', (req, res, next) => {
    reads cover the gaps, so no external cron is needed on Render. */
 autoStartDueSessions();
 setInterval(autoStartDueSessions, SESSION_AUTO_START_SWEEP_MS).unref();
+
+// Back up on boot if the newest verified copy is at least a day old (or
+// there is none), then check hourly. Failures only log; the site still boots.
+backups.start();
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
