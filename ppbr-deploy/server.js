@@ -11,6 +11,7 @@ const express = require('express');
 const QRCode = require('qrcode');
 const { db, nowIso } = require('./lib/db');
 const { computeDeltas, round3 } = require('./lib/engine');
+const { FORMAT_LABELS, GAME_FORMATS, buildRound } = require('./lib/formats');
 const { escXml, formatSessionWhen, renderInvitePng, renderJoinInvitePng, renderCrewInvitePng } = require('./lib/session-invite');
 
 const app = express();
@@ -276,6 +277,10 @@ app.delete('/api/players/:id', (req, res) => {
     // upcoming sessions they organized, so nobody is left counting on a
     // sesh whose organizer is gone.
     removePlayerFromSessions(p.id, ts);
+    // Format rosters keep the record (rounds, sit-outs, standings read
+    // "Former player" like past games do), but a removed card is never
+    // dealt into a new round.
+    db.prepare('UPDATE format_attendees SET active = 0 WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM checkins WHERE player_id = ?').run(p.id);
     db.prepare('DELETE FROM crew_members WHERE player_id = ?').run(p.id);
@@ -602,6 +607,15 @@ app.post('/api/admin/merge-players', (req, res) => {
       db.prepare(`UPDATE games SET ${col} = ? WHERE ${col} = ?`).run(target.id, source.id);
     }
     db.prepare('UPDATE game_moves SET player_id = ? WHERE player_id = ?').run(target.id, source.id);
+    // Assigned courts follow the games onto the new card, so a format
+    // sesh's rounds and standings name the same person its games do.
+    for (const col of ['a1', 'a2', 'b1', 'b2']) {
+      db.prepare(`UPDATE format_matches SET ${col} = ? WHERE ${col} = ?`).run(target.id, source.id);
+    }
+    db.prepare('UPDATE OR IGNORE format_sitouts SET player_id = ? WHERE player_id = ?').run(target.id, source.id);
+    db.prepare('DELETE FROM format_sitouts WHERE player_id = ?').run(source.id);
+    db.prepare('UPDATE OR IGNORE format_attendees SET player_id = ? WHERE player_id = ?').run(target.id, source.id);
+    db.prepare('DELETE FROM format_attendees WHERE player_id = ?').run(source.id);
     db.prepare('DELETE FROM rating_history WHERE player_id = ?').run(target.id);
     const ts = nowIso();
     for (const cid of crewIds) {
@@ -732,13 +746,32 @@ app.post('/api/admin/feedback-list', (req, res) => {
      stays live/loggable during the window and disappears 24h after
      its last COUNTED game, or 24h after creation if no game counted.
      (Calling it "over" at the last game would block the next game.)
+   - Format sesh with rounds under way (Larry, Dec 11, 2026): the
+     scheduled end does NOT lock it. One long game should not strand a
+     round, so a live format keeps accepting scores and new rounds
+     until the organizer ends it; the 24-hour clock runs from that end.
+     A format sesh whose rounds never started is over at the scheduled
+     end like any other, and Open Play is unchanged.
    Regular crews have no lifecycle and never expire. All times UTC. */
+
+/* The scheduled session behind a started sesh crew, if any, and whether
+   it is a format sesh (anything but Open Play). */
+const sessionForStartedCrew = (crewId) =>
+  db.prepare('SELECT * FROM sessions WHERE started_crew_id = ?').get(crewId) || null;
+const isFormatSession = (s) => !!s && s.game_format && s.game_format !== 'open_play';
+const formatRoundsStarted = (sessionId) =>
+  !!db.prepare('SELECT 1 FROM format_rounds WHERE session_id = ? LIMIT 1').get(sessionId);
+
 function crewSeshLifecycle(crew, now = Date.now()) {
   if (!crew || crew.kind !== 'sesh') return null;
-  const session = db.prepare('SELECT * FROM sessions WHERE started_crew_id = ?').get(crew.id) || null;
+  const session = sessionForStartedCrew(crew.id);
   let overAt = null, basis = null;
   if (crew.ended_at) {
     overAt = basis = crew.ended_at;
+  } else if (session && isFormatSession(session) && formatRoundsStarted(session.id)) {
+    // Live until the organizer ends it, so it cannot expire out from
+    // under a round still being played.
+    basis = new Date(Math.max(now, new Date(session.ends_at).getTime())).toISOString();
   } else if (session) {
     basis = session.ends_at;
     if (now >= new Date(session.ends_at).getTime()) overAt = session.ends_at;
@@ -789,11 +822,16 @@ function playerCrews(playerId) {
     WHERE m.player_id = ? AND m.hidden_at IS NULL ORDER BY c.id`).all(playerId)
     .map(c => {
       const life = crewSeshLifecycle(c);
+      const session = c.kind === 'sesh' ? sessionForStartedCrew(c.id) : null;
       return {
         id: c.id, name: c.name, joinCode: c.joinCode, kind: c.kind,
         createdBy: c.createdBy, endedAt: c.endedAt, createdAt: c.createdAt,
         showAwards: c.showAwards !== 0, myShowAwards: c.myShowAwards !== 0,
         memberCount: c.memberCount,
+        // So a list or picker can tell an assigned-rounds sesh from one
+        // where games are logged by hand. Null for crews and ad hoc seshes.
+        gameFormat: session ? session.game_format : null,
+        formatLabel: session ? (FORMAT_LABELS[session.game_format] || null) : null,
         ...(life || { seshStatus: null, isOver: false, overAt: null, expiresAt: null,
           scheduledStartsAt: null, scheduledEndsAt: null }),
       };
@@ -801,22 +839,79 @@ function playerCrews(playerId) {
     .filter(c => c.seshStatus !== 'expired');
 }
 
-/* Scheduled seshes for the top of the Crew tab that are NOT already
-   represented by a started Quick Pickle Sesh crew: pending ones the
-   player hosts or is confirmed in (never waitlisted/out/cancelled),
-   plus a never-started sesh still inside its 24-hour over window.
-   Once a sesh starts, its crew row is the one and only entry. */
-function playerSeshSessions(playerId) {
+/* Over or expired, by the one lifecycle above — so a format sesh with
+   rounds under way still takes sign-ups and waitlist promotions past
+   its scheduled end, and everything else locks exactly when it did. */
+function sessionIsFinished(s) {
+  const life = sessionLifecycle(s);
+  return life.isOver || life.seshStatus === 'expired';
+}
+
+/* Who a scheduled sesh is in front of, and how (Larry, Dec 11, 2026:
+   inviting a crew means everyone in that crew sees the sesh in the app
+   with I'm in / I'm out right there, no text required). Nobody is
+   auto-signed-up: first come, first in, the rest waitlist, exactly
+   like a link sign-up — and a forwarded link can still grab an open
+   spot for somebody outside the crew. Only crew members see it in the
+   app without the link. Declining takes it off your pages, as always,
+   and so does removing an over sesh from your own page. */
+function sessionAudience(s, playerId) {
+  const signup = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, playerId) || null;
+  const invitedCrewMember = !!(s.crew_id && db.prepare(
+    'SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(s.crew_id, playerId));
+  const startedCrew = s.started_crew_id
+    ? db.prepare('SELECT * FROM crews WHERE id = ?').get(s.started_crew_id) || null : null;
+  const startedMembership = startedCrew ? db.prepare(
+    'SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?').get(startedCrew.id, playerId) : null;
+  return {
+    signup,
+    status: signup ? signup.status : null,
+    isOrganizer: s.created_by === playerId,
+    invitedCrewMember,
+    startedCrew,
+    hidden: !!(signup && signup.hidden_at) || !!(startedMembership && startedMembership.hidden_at),
+  };
+}
+
+/* Every uncancelled session that could be in front of a player: theirs,
+   one they signed up for, or one their crew was invited to. Callers
+   apply their own lifecycle and RSVP rules on top. */
+function playerSessionCandidates(playerId) {
   return db.prepare(
     `SELECT s.* FROM sessions s
-     JOIN session_signups su ON su.session_id = s.id
-     WHERE su.player_id = ? AND su.status = 'confirmed' AND su.hidden_at IS NULL
-       AND s.cancelled_at IS NULL
-       AND (s.started_crew_id IS NULL OR NOT EXISTS (
-         SELECT 1 FROM crews c WHERE c.id = s.started_crew_id))
+     WHERE s.cancelled_at IS NULL
+       AND (s.created_by = ?
+         OR EXISTS (SELECT 1 FROM session_signups su
+                    WHERE su.session_id = s.id AND su.player_id = ?)
+         OR EXISTS (SELECT 1 FROM crew_members m
+                    WHERE m.crew_id = s.crew_id AND m.player_id = ?))
      ORDER BY s.starts_at ASC, s.id ASC`
-  ).all(playerId)
-    .filter(s => sessionLifecycle(s).seshStatus !== 'expired')
+  ).all(playerId, playerId, playerId);
+}
+
+/* Scheduled seshes for the top of the Crew tab that are NOT already
+   represented by a started Quick Pickle Sesh crew: ones the player
+   hosts or is confirmed in, plus a never-started sesh still inside its
+   24-hour over window, plus — since Dec 11 — a sesh their crew was
+   invited to that they have not answered (or are waitlisted for), so
+   the RSVP is right there. An invited player who is not confirmed
+   keeps seeing it after it goes live, because they are not on the
+   started sesh's roster and nothing else represents it for them; a
+   confirmed player's one and only entry is the started crew row, so
+   nobody ever sees the same sesh twice. Declined, cancelled, expired
+   and removed-from-my-page seshes stay gone. */
+function playerSeshSessions(playerId) {
+  return playerSessionCandidates(playerId)
+    .filter(s => {
+      const life = sessionLifecycle(s);
+      if (life.seshStatus === 'expired' || life.seshStatus === 'cancelled') return false;
+      const a = sessionAudience(s, playerId);
+      if (a.hidden || a.status === 'declined') return false;
+      if (a.isOrganizer || a.status === 'confirmed') return !a.startedCrew;
+      if (a.invitedCrewMember) return !life.isOver;
+      return false; // a waitlisted outsider: Home shows it, the Crew tab never has
+    })
     .map(s => sessionView(s, playerId));
 }
 
@@ -974,6 +1069,20 @@ app.delete('/api/crews/:id', (req, res) => {
   const gameCount = db.prepare('SELECT COUNT(*) AS n FROM games WHERE crew_id = ?').get(crew.id).n;
   if (gameCount > 0) return bad(res, 400, "This crew has games logged in it, so it can't be deleted — those games are part of the other players' records.");
   tx(() => {
+    // A format sesh with rounds drawn but no score entered has no games,
+    // so it can still be deleted: its roster and rounds go with it, and
+    // the session below is unlinked to start fresh. Once any court has
+    // a score there IS a game, and the check above keeps the crew.
+    const started = sessionForStartedCrew(crew.id);
+    if (started) {
+      const rounds = db.prepare('SELECT id FROM format_rounds WHERE session_id = ?').all(started.id);
+      for (const r of rounds) {
+        db.prepare('DELETE FROM format_sitouts WHERE round_id = ?').run(r.id);
+        db.prepare('DELETE FROM format_matches WHERE round_id = ?').run(r.id);
+      }
+      db.prepare('DELETE FROM format_rounds WHERE session_id = ?').run(started.id);
+      db.prepare('DELETE FROM format_attendees WHERE session_id = ?').run(started.id);
+    }
     // A scheduled session must never block the deletion: unlink it from
     // this crew (and, if this was the sesh it started, let it start fresh).
     db.prepare('UPDATE sessions SET crew_id = NULL WHERE crew_id = ?').run(crew.id);
@@ -1022,6 +1131,468 @@ app.post('/api/crews/join', (req, res) => {
       .run(crew.id, p.id, 'join', `${p.name} joined ${crew.name}`, ts);
   });
   res.status(201).json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code }, alreadyMember: false });
+});
+
+/* ---------------- sesh game formats (Larry, Dec 11, 2026) --------------
+ * Round Robin, Popcorn and King of the Court on one rounds engine
+ * (lib/formats.js): the organizer taps who's here, PPI assigns the
+ * courts, each court enters its score, and the next round is built
+ * from there. Settled calls, all of them load-bearing here:
+ *   - Matchups never use PPI. Popcorn is random, Round Robin rotates
+ *     on partner/opponent/sit-out fairness alone, and King of the Court
+ *     starts random and then moves people only on that day's wins and
+ *     losses.
+ *   - Format games ALWAYS count toward PPI. There is no toggle: a
+ *     court's score is an ordinary games row in the started sesh crew,
+ *     so ratings, history, awards, standings and the 24-hour veto all
+ *     work like they do today.
+ *   - The organizer runs the rounds and may enter or fix any court's
+ *     score in a format sesh, so one forgotten score never blocks the
+ *     next round. Players enter their own court's. The matchup was
+ *     assigned by the app and all four players see it, and the veto
+ *     still protects everyone — this is not the fake-game hole the
+ *     hand-logged rule was built to close, and hand-logging into a
+ *     format sesh is refused outright (see /api/games).
+ *   - Assigned rematches skip the duplicate guard: the app assigned
+ *     the game, it knows it is real. One score per court per round.
+ *   - A veto reverses the PPI move and drops the game from standings
+ *     and awards, but never rewinds the format: later rounds were
+ *     played in good faith, and a vetoed court's stored score still
+ *     says who moved up.
+ *   - The rounds target is soft, a live format runs past the scheduled
+ *     end until the organizer ends it, and an ended sesh is locked.
+ * Phone numbers never appear here: people go through publicPlayer, and
+ * the session token is never included. */
+
+/* The rounds as stored: each round, its assigned matches (with the
+   games row once a score is in), and who sat out. */
+function formatRoundsData(sessionId) {
+  return db.prepare(
+    'SELECT * FROM format_rounds WHERE session_id = ? ORDER BY round_no ASC'
+  ).all(sessionId).map(r => ({
+    id: r.id,
+    roundNo: r.round_no,
+    createdAt: r.created_at,
+    matches: db.prepare(
+      'SELECT * FROM format_matches WHERE round_id = ? ORDER BY court_no ASC'
+    ).all(r.id).map(m => ({
+      ...m,
+      game: m.game_id ? db.prepare('SELECT * FROM games WHERE id = ?').get(m.game_id) || null : null,
+    })),
+    sitOutIds: db.prepare(
+      'SELECT player_id FROM format_sitouts WHERE round_id = ? ORDER BY player_id ASC'
+    ).all(r.id).map(x => x.player_id),
+  }));
+}
+
+/* Final/live standings from COUNTED assigned format games only — a
+   vetoed game drops straight out, and nothing hand-logged can get in.
+   Win percentage first, so sitting out never punishes anybody, then
+   point difference, wins, points for, and name. An exact tie on the
+   first four shares a rank (standard competition ranking: two players
+   tied for 1st make the next player 3rd). Everybody ever on the
+   roster is listed; somebody with no counted game yet sits below
+   everybody who has played, and never reaches the podium. */
+function formatStandings(attendeeIds, rounds, playerOf) {
+  const rec = new Map(attendeeIds.map(id => [id, {
+    playerId: id, games: 0, wins: 0, losses: 0, pointsFor: 0, pointsAgainst: 0,
+  }]));
+  for (const round of rounds) {
+    for (const m of round.matches) {
+      if (!m.game || m.game.status !== 'counted') continue;
+      const sides = [
+        { ids: [m.a1, m.a2], mine: m.game.score_a, theirs: m.game.score_b },
+        { ids: [m.b1, m.b2], mine: m.game.score_b, theirs: m.game.score_a },
+      ];
+      for (const side of sides) {
+        for (const id of side.ids) {
+          if (!rec.has(id)) {
+            rec.set(id, { playerId: id, games: 0, wins: 0, losses: 0, pointsFor: 0, pointsAgainst: 0 });
+          }
+          const r = rec.get(id);
+          r.games++;
+          if (side.mine > side.theirs) r.wins++; else r.losses++;
+          r.pointsFor += side.mine;
+          r.pointsAgainst += side.theirs;
+        }
+      }
+    }
+  }
+  const rows = [...rec.values()].map(r => ({
+    ...r,
+    player: playerOf(r.playerId),
+    pct: r.games ? r.wins / r.games : 0,
+    pointDiff: r.pointsFor - r.pointsAgainst,
+  })).filter(r => r.player);
+  rows.sort((x, y) =>
+    (y.games > 0) - (x.games > 0) ||
+    y.pct - x.pct ||
+    y.pointDiff - x.pointDiff ||
+    y.wins - x.wins ||
+    y.pointsFor - x.pointsFor ||
+    x.player.name.localeCompare(y.player.name) ||
+    x.playerId - y.playerId);
+  const tied = (x, y) => (x.games > 0) === (y.games > 0) &&
+    x.pct === y.pct && x.pointDiff === y.pointDiff &&
+    x.wins === y.wins && x.pointsFor === y.pointsFor;
+  rows.forEach((r, i) => {
+    r.rank = i && tied(r, rows[i - 1]) ? rows[i - 1].rank : i + 1;
+  });
+  return rows.map(r => ({
+    player: r.player,
+    games: r.games,
+    wins: r.wins,
+    losses: r.losses,
+    winPct: round3(r.pct),
+    pointDiff: r.pointDiff,
+    pointsFor: r.pointsFor,
+    pointsAgainst: r.pointsAgainst,
+    rank: r.rank,
+  }));
+}
+
+/* Everything the format screen needs, or null for a regular crew, an
+   ad hoc sesh, and Open Play. The podium exists only once the sesh is
+   over and its organizer asked for one: places 1-3 from the final
+   standings, exact ties sharing a place, fewer than three players
+   with a counted game simply showing fewer places. */
+function formatSeshView(crew) {
+  if (!crew || crew.kind !== 'sesh') return null;
+  const s = sessionForStartedCrew(crew.id);
+  if (!isFormatSession(s)) return null;
+  const cache = new Map();
+  const playerOf = (id) => {
+    if (!cache.has(id)) cache.set(id, publicPlayer(getPlayer(id)));
+    return cache.get(id);
+  };
+  const attendees = db.prepare(
+    'SELECT * FROM format_attendees WHERE session_id = ? ORDER BY rowid ASC'
+  ).all(s.id);
+  const roundsData = formatRoundsData(s.id);
+  const standings = formatStandings(attendees.map(a => a.player_id), roundsData, playerOf);
+  const life = crewSeshLifecycle(crew);
+  const isOver = !!(life && (life.isOver || life.seshStatus === 'expired'));
+  let podium = null;
+  if (isOver && s.show_podium !== 0) {
+    podium = [];
+    for (const entry of standings.filter(r => r.games > 0 && r.rank <= 3)) {
+      let place = podium.find(p => p.place === entry.rank);
+      if (!place) { place = { place: entry.rank, entries: [] }; podium.push(place); }
+      place.entries.push(entry);
+    }
+  }
+  return {
+    sessionId: s.id,
+    crewId: crew.id,
+    gameFormat: s.game_format,
+    formatLabel: FORMAT_LABELS[s.game_format] || s.game_format,
+    courtCount: s.court_count,
+    showPodium: s.show_podium !== 0,
+    roundsTarget: s.rounds_target,
+    organizerId: s.created_by,
+    isOver,
+    seshStatus: life ? life.seshStatus : null,
+    confirmed: db.prepare(
+      "SELECT player_id FROM session_signups WHERE session_id = ? AND status = 'confirmed' ORDER BY id ASC"
+    ).all(s.id).map(r => playerOf(r.player_id)).filter(Boolean),
+    attendees: attendees
+      .map(a => ({ player: playerOf(a.player_id), active: a.active !== 0 }))
+      .filter(a => a.player),
+    rounds: roundsData.map(r => {
+      const scoresIn = r.matches.filter(m => m.game).length;
+      return {
+        id: r.id,
+        roundNo: r.roundNo,
+        matches: r.matches.map(m => ({
+          id: m.id,
+          courtNo: m.court_no,
+          teamA: [playerOf(m.a1), playerOf(m.a2)],
+          teamB: [playerOf(m.b1), playerOf(m.b2)],
+          gameId: m.game ? m.game.id : null,
+          scoreA: m.game ? m.game.score_a : null,
+          scoreB: m.game ? m.game.score_b : null,
+          status: m.game ? m.game.status : 'pending',
+          submittedBy: m.game ? m.game.submitted_by : null,
+        })),
+        sitOuts: r.sitOutIds.map(playerOf).filter(Boolean),
+        scoresIn,
+        total: r.matches.length,
+        complete: r.matches.length > 0 && scoresIn === r.matches.length,
+      };
+    }),
+    currentRoundNo: roundsData.length ? roundsData[roundsData.length - 1].roundNo : 0,
+    standings,
+    podium,
+  };
+}
+
+/* Shared checks for the three format actions. Returns the crew, its
+   session and the caller, or the HTTP error to send. */
+function formatContext(req) {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return { httpError: [404, 'Crew not found.'] };
+  const p = getPlayer(Number((req.body || {}).playerId));
+  if (!p || p.removed_at) return { httpError: [404, 'Player not found.'] };
+  const s = crew.kind === 'sesh' ? sessionForStartedCrew(crew.id) : null;
+  if (!isFormatSession(s)) {
+    return { httpError: [400, 'This sesh has no game format — its games are logged by hand.'] };
+  }
+  const life = crewSeshLifecycle(crew);
+  if (!life || life.isOver || life.seshStatus === 'expired') {
+    return { httpError: [400, 'This sesh is over — its final breakdown is locked in.'] };
+  }
+  return { crew, s, p, isOrganizer: s.created_by === p.id };
+}
+
+/* The organizer starts each round — one person driving keeps it clean,
+   and a tap between rounds is the natural pause for water and court
+   changes. Round 1 takes who's here (confirmed players pre-checked on
+   the phone, no-shows unchecked, a walk-up with a PPI card added), so
+   a no-show was simply never in the format. Later rounds reuse the
+   active roster, or take a fresh one: late arrivals are in from the
+   next round (at the bottom court in King of the Court), early leavers
+   come out, and games already played never change. The previous round
+   must be fully scored first. The target is soft: rounds keep coming
+   past it while the courts are still yours. */
+app.post('/api/crews/:id/format/start-round', (req, res) => {
+  autoStartDueSessions();
+  const ctx = formatContext(req);
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, s, p } = ctx;
+  if (!ctx.isOrganizer) return bad(res, 403, 'Only the organizer can start a round.');
+  const rounds = formatRoundsData(s.id);
+  const last = rounds[rounds.length - 1];
+  if (last && last.matches.some(m => !m.game)) {
+    return bad(res, 400, `Round ${last.roundNo} still has a court without a score — every score has to be in before the next round.`);
+  }
+
+  const body = req.body || {};
+  let roster = null;
+  if (body.playerIds !== undefined && body.playerIds !== null) {
+    if (!Array.isArray(body.playerIds)) return bad(res, 400, "Who's here could not be read.");
+    roster = body.playerIds.map(Number);
+    if (roster.some(id => !Number.isInteger(id) || id < 1)) {
+      return bad(res, 400, "Who's here could not be read.");
+    }
+    if (new Set(roster).size !== roster.length) {
+      return bad(res, 400, "Who's here lists somebody twice.");
+    }
+    for (const id of roster) {
+      const pl = getPlayer(id);
+      if (!pl || pl.removed_at) return bad(res, 400, 'Everybody in the format needs an active PPI card.');
+    }
+  } else if (!rounds.length) {
+    return bad(res, 400, "Tap who's here first, then start Round 1.");
+  } else {
+    roster = db.prepare(
+      'SELECT player_id FROM format_attendees WHERE session_id = ? AND active = 1 ORDER BY rowid ASC'
+    ).all(s.id).map(r => r.player_id)
+      .filter(id => { const pl = getPlayer(id); return pl && !pl.removed_at; });
+  }
+  if (s.game_format === 'king_of_court' && (s.court_count < 2 || roster.length < 8)) {
+    return bad(res, 400, `King of the Court needs at least 2 courts and 8 players — ${roster.length} ${roster.length === 1 ? 'is' : 'are'} here.`);
+  }
+  if (roster.length < 4) {
+    return bad(res, 400, `${FORMAT_LABELS[s.game_format]} needs at least 4 players — ${roster.length} ${roster.length === 1 ? 'is' : 'are'} here.`);
+  }
+
+  const roundNo = rounds.length ? rounds[rounds.length - 1].roundNo + 1 : 1;
+  // Ids and assigned rounds only: no rating reaches the draw.
+  const built = buildRound({
+    format: s.game_format,
+    playerIds: roster,
+    courtCount: s.court_count,
+    previousRounds: rounds.map(r => ({
+      matches: r.matches.map(m => ({
+        courtNo: m.court_no,
+        teamA: [m.a1, m.a2],
+        teamB: [m.b1, m.b2],
+        scoreA: m.game ? m.game.score_a : null,
+        scoreB: m.game ? m.game.score_b : null,
+      })),
+      sitOuts: r.sitOutIds,
+    })),
+  });
+  const ts = nowIso();
+  tx(() => {
+    if (body.playerIds !== undefined && body.playerIds !== null) {
+      db.prepare('UPDATE format_attendees SET active = 0 WHERE session_id = ?').run(s.id);
+      const upsert = db.prepare(
+        `INSERT INTO format_attendees (session_id, player_id, active, added_at) VALUES (?, ?, 1, ?)
+         ON CONFLICT(session_id, player_id) DO UPDATE SET active = 1`);
+      for (const id of roster) upsert.run(s.id, id, ts);
+    }
+    // Everybody dealt in is on the sesh roster, walk-ups included, even
+    // when the active roster was simply reused.
+    const member = db.prepare(
+      `INSERT INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)
+       ON CONFLICT(crew_id, player_id) DO UPDATE SET hidden_at = NULL`);
+    for (const id of roster) member.run(crew.id, id, ts);
+    const info = db.prepare(
+      'INSERT INTO format_rounds (session_id, round_no, created_at) VALUES (?, ?, ?)'
+    ).run(s.id, roundNo, ts);
+    const roundId = Number(info.lastInsertRowid);
+    const addMatch = db.prepare(
+      'INSERT INTO format_matches (round_id, court_no, a1, a2, b1, b2) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const m of built.matches) {
+      addMatch.run(roundId, m.courtNo, m.teamA[0], m.teamA[1], m.teamB[0], m.teamB[1]);
+    }
+    const addSit = db.prepare('INSERT INTO format_sitouts (round_id, player_id) VALUES (?, ?)');
+    for (const id of built.sitOuts) addSit.run(roundId, id);
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(crew.id, p.id, 'join',
+        `${FORMAT_LABELS[s.game_format]} Round ${roundNo} is up — ${built.matches.length} court${built.matches.length === 1 ? '' : 's'}${built.sitOuts.length ? `, ${built.sitOuts.length} sitting` : ''}`, ts);
+  });
+  res.json({ formatSesh: formatSeshView(crew) });
+});
+
+/* One assigned court, found through its sesh so a match id from another
+   sesh can never be scored here. */
+function formatMatch(sessionId, matchId) {
+  return db.prepare(
+    `SELECT m.*, r.round_no AS round_no FROM format_matches m
+     JOIN format_rounds r ON r.id = m.round_id
+     WHERE m.id = ? AND r.session_id = ?`
+  ).get(Number(matchId), sessionId) || null;
+}
+
+const formatGameNote = (playerId, a, b, scoreA, scoreB) =>
+  `Game vs ${(a.some(x => x.id === playerId) ? b : a).map(x => x.name).join(' & ')} (${scoreA}–${scoreB})`;
+
+/* A court's score. Anyone on that court may enter it, and the organizer
+   may enter or fix any court's. A wrong score is fixed freely before
+   the next round; once a later round exists only the organizer may
+   correct it, and the round already being played is never re-drawn.
+   A correction updates the one games row and rebuilds every rating
+   from the event stream, so later games, rebaselines, vetoes, history
+   and game moves all land exactly where the corrected score puts them
+   — no hand-reversed deltas to drift. A vetoed court cannot be fixed:
+   the veto stands, and undoing it is the vetoer's call. Ties do not
+   log: a timed game that ends tied plays one more point. */
+app.post('/api/crews/:id/format/matches/:matchId/score', (req, res) => {
+  autoStartDueSessions();
+  const ctx = formatContext(req);
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, s, p } = ctx;
+  const m = formatMatch(s.id, req.params.matchId);
+  if (!m) return bad(res, 404, 'That court is not in this sesh.');
+  const body = req.body || {};
+  const scoreA = Number(body.scoreA), scoreB = Number(body.scoreB);
+  if (!Number.isInteger(scoreA) || !Number.isInteger(scoreB) ||
+      scoreA < 0 || scoreB < 0 || scoreA > 99 || scoreB > 99) {
+    return bad(res, 400, 'Enter both scores.');
+  }
+  if (scoreA === scoreB) {
+    return bad(res, 400, "A pickleball game can't end in a tie — play one more point.");
+  }
+  const ids = [m.a1, m.a2, m.b1, m.b2];
+  const onCourt = ids.includes(p.id);
+  const existing = m.game_id
+    ? db.prepare('SELECT * FROM games WHERE id = ?').get(m.game_id) : null;
+  if (existing && existing.status === 'voided') {
+    return bad(res, 400, 'This game was vetoed, so its score cannot be changed — the veto stands.');
+  }
+  const laterRound = !!db.prepare(
+    'SELECT 1 FROM format_rounds WHERE session_id = ? AND round_no > ? LIMIT 1'
+  ).get(s.id, m.round_no);
+  if (existing && laterRound && !ctx.isOrganizer) {
+    return bad(res, 403, 'A later round is already up, so only the organizer can correct this score.');
+  }
+  if (!ctx.isOrganizer && !onCourt) {
+    return bad(res, 403, "Only a player on this court, or the organizer, can enter this court's score.");
+  }
+  const players = ids.map(getPlayer);
+  const teamA = players.slice(0, 2), teamB = players.slice(2);
+  const ts = nowIso();
+  let gameId;
+
+  if (!existing) {
+    if (players.some(pl => !pl || pl.removed_at)) {
+      return bad(res, 400, 'A player on this court no longer has an active PPI card, so this score cannot be entered.');
+    }
+    // Straight in, past the duplicate guard on purpose: the app
+    // assigned this court, and an assigned rematch at the same score
+    // is a real second game. The match row is the one-score lock.
+    const withRecalibration = (pl) => ({ ...pl, recalibration_games: recalibrationGamesFor(pl.id) });
+    const deltas = computeDeltas({
+      a1: withRecalibration(teamA[0]), a2: withRecalibration(teamA[1]),
+      b1: withRecalibration(teamB[0]), b2: withRecalibration(teamB[1]),
+    }, scoreA, scoreB);
+    gameId = tx(() => {
+      const info = db.prepare(
+        'INSERT INTO games (crew_id, a1, a2, b1, b2, score_a, score_b, submitted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(crew.id, m.a1, m.a2, m.b1, m.b2, scoreA, scoreB, p.id, ts);
+      const gid = Number(info.lastInsertRowid);
+      db.prepare('UPDATE format_matches SET game_id = ? WHERE id = ?').run(gid, m.id);
+      for (const pl of players) {
+        const d = round3(deltas[pl.id]);
+        const after = round3(pl.ppbr + d);
+        db.prepare('INSERT INTO game_moves (game_id, player_id, delta) VALUES (?, ?, ?)').run(gid, pl.id, d);
+        db.prepare('UPDATE players SET ppbr = ?, games_played = games_played + 1 WHERE id = ?').run(after, pl.id);
+        db.prepare('INSERT INTO rating_history (player_id, game_id, type, ppbr_before, ppbr_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(pl.id, gid, 'game', pl.ppbr, after, formatGameNote(pl.id, teamA, teamB, scoreA, scoreB), ts);
+      }
+      db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(crew.id, p.id, 'game',
+          `Round ${m.round_no}, Court ${m.court_no}: ${teamA.map(x => x.name).join(' & ')} vs ${teamB.map(x => x.name).join(' & ')} — ${scoreA}–${scoreB}`, ts);
+      return gid;
+    });
+  } else {
+    gameId = existing.id;
+    if (existing.score_a !== scoreA || existing.score_b !== scoreB) {
+      tx(() => {
+        db.prepare('UPDATE games SET score_a = ?, score_b = ? WHERE id = ?').run(scoreA, scoreB, gameId);
+        for (const pl of players) {
+          if (!pl) continue;
+          db.prepare("UPDATE rating_history SET note = ? WHERE game_id = ? AND player_id = ? AND type = 'game'")
+            .run(formatGameNote(pl.id, teamA, teamB, scoreA, scoreB), gameId, pl.id);
+        }
+        db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(crew.id, p.id, 'game',
+            `${p.name} corrected Round ${m.round_no}, Court ${m.court_no} to ${scoreA}–${scoreB} — standings and PPI updated`, ts);
+      });
+      // Its own transaction, after the score lands: every rating is
+      // rebuilt from the event stream under the corrected score.
+      recomputeAllRatings();
+    }
+  }
+  const g = db.prepare('SELECT * FROM games WHERE id = ?').get(gameId);
+  res.json({ formatSesh: formatSeshView(crew), game: gameView(g, p.id) });
+});
+
+/* A mid-round departure, the one hard case: before a court's score is
+   in, the organizer swaps a sit-out from that same round into the
+   court, and the player coming out takes the sit-out spot. A scored
+   court never changes people. */
+app.post('/api/crews/:id/format/matches/:matchId/swap', (req, res) => {
+  autoStartDueSessions();
+  const ctx = formatContext(req);
+  if (ctx.httpError) return bad(res, ctx.httpError[0], ctx.httpError[1]);
+  const { crew, s, p } = ctx;
+  if (!ctx.isOrganizer) return bad(res, 403, 'Only the organizer can swap a player into a court.');
+  const m = formatMatch(s.id, req.params.matchId);
+  if (!m) return bad(res, 404, 'That court is not in this sesh.');
+  if (m.game_id) return bad(res, 400, "This court's score is already in, so its players cannot change.");
+  const body = req.body || {};
+  const outId = Number(body.outPlayerId), inId = Number(body.inPlayerId);
+  const column = ['a1', 'a2', 'b1', 'b2'].find(c => m[c] === outId);
+  if (!column) return bad(res, 400, 'That player is not on this court.');
+  const incoming = getPlayer(inId);
+  if (!incoming || incoming.removed_at) return bad(res, 400, 'The player coming in needs an active PPI card.');
+  const sitting = db.prepare(
+    'SELECT 1 FROM format_sitouts WHERE round_id = ? AND player_id = ?').get(m.round_id, inId);
+  if (!sitting) return bad(res, 400, 'Only a player sitting out this round can swap into a court.');
+  const outgoing = getPlayer(outId);
+  const ts = nowIso();
+  tx(() => {
+    db.prepare(`UPDATE format_matches SET ${column} = ? WHERE id = ?`).run(inId, m.id);
+    db.prepare('DELETE FROM format_sitouts WHERE round_id = ? AND player_id = ?').run(m.round_id, inId);
+    db.prepare('INSERT OR IGNORE INTO format_sitouts (round_id, player_id) VALUES (?, ?)').run(m.round_id, outId);
+    db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(crew.id, p.id, 'join',
+        `${incoming.name} swapped in for ${outgoing ? outgoing.name : 'a former player'} on Round ${m.round_no}, Court ${m.court_no}`, ts);
+  });
+  res.json({ formatSesh: formatSeshView(crew) });
 });
 
 app.get('/api/crews/:id', (req, res) => {
@@ -1258,7 +1829,7 @@ app.get('/api/crews/:id', (req, res) => {
     };
   }
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, createdAt: crew.created_at, showAwards: crew.show_awards !== 0, ...(crewSeshLifecycle(crew) || { seshStatus: null, isOver: false, overAt: null, expiresAt: null, scheduledStartsAt: null, scheduledEndsAt: null }) }, myShowAwards, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, createdAt: crew.created_at, showAwards: crew.show_awards !== 0, gameFormat: (sessionForStartedCrew(crew.id) || {}).game_format || null, ...(crewSeshLifecycle(crew) || { seshStatus: null, isOver: false, overAt: null, expiresAt: null, scheduledStartsAt: null, scheduledEndsAt: null }) }, myShowAwards, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards, formatSesh: formatSeshView(crew) });
 });
 
 /* Add an EXISTING player (found via the name search) to a crew. The adder
@@ -1346,6 +1917,13 @@ app.post('/api/games', (req, res) => {
     if (!crew) return bad(res, 404, 'Crew not found.');
     const gameLife = crewSeshLifecycle(crew);
     if (gameLife && (gameLife.isOver || gameLife.seshStatus === 'expired')) return bad(res, 400, 'This sesh is over — its final breakdown is locked in. Start a new sesh or switch crews to keep logging.');
+    // A format sesh's games are its assigned courts, full stop: a
+    // hand-logged game would sit outside the rounds and standings and
+    // could double-count a court. Scores go in on the court itself.
+    const formatSession = crew.kind === 'sesh' ? sessionForStartedCrew(crew.id) : null;
+    if (isFormatSession(formatSession)) {
+      return bad(res, 400, `This is a ${FORMAT_LABELS[formatSession.game_format]} sesh — enter the score on your assigned court instead of logging a game by hand.`);
+    }
   }
   /* The four players: either the explicit a1/a2/b1/b2 form (submitter must
      be one of the four) or the usual form where the submitter IS a1 and
@@ -1590,6 +2168,11 @@ function sessionView(s, viewerId) {
     timezone: s.timezone,
     spots: s.spots,
     courtsReserved: s.courts_reserved !== 0,
+    gameFormat: s.game_format || 'open_play',
+    formatLabel: FORMAT_LABELS[s.game_format] || FORMAT_LABELS.open_play,
+    courtCount: s.court_count,
+    showPodium: s.show_podium !== 0,
+    roundsTarget: s.rounds_target,
     suggestedMin: s.suggested_min,
     suggestedMax: s.suggested_max,
     crew: crew ? { id: crew.id, name: crew.name } : null,
@@ -1609,6 +2192,8 @@ function sessionView(s, viewerId) {
     expiresAt: life.expiresAt,
     removedFromMyPage: !!(mine && mine.hidden_at) || myCrewHidden,
     myStatus: mine ? mine.status : null,
+    invitedCrewMember: !!(viewerId && s.crew_id && db.prepare(
+      'SELECT 1 FROM crew_members WHERE crew_id = ? AND player_id = ?').get(s.crew_id, viewerId)),
     isOrganizer: !!viewerId && viewerId === s.created_by,
     createdAt: s.created_at,
   };
@@ -1739,7 +2324,7 @@ function autoStartDueSessions(now = Date.now()) {
    promote anybody. */
 function promoteSessionWaitlist(sessionId) {
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
-  if (!s || s.cancelled_at || sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) return;
+  if (!s || s.cancelled_at || sessionIsFinished(s)) return;
   for (;;) {
     const n = db.prepare(
       "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'"
@@ -1829,6 +2414,36 @@ app.post('/api/sessions', (req, res) => {
     return bad(res, 400, 'Courts reserved must be true or false.');
   }
 
+  /* Game format (Larry, Dec 11, 2026): Open Play is today, unchanged;
+     Round Robin, Popcorn and King of the Court assign the courts.
+     Format games always count toward PPI and matchups never use PPI,
+     so neither is a choice this endpoint accepts. The podium toggle
+     belongs to the formats and defaults ON; Open Play simply never
+     shows one. The rounds target is soft — a sesh may stop after any
+     round or run past it. */
+  const gameFormat = body.gameFormat === undefined || body.gameFormat === null || body.gameFormat === ''
+    ? 'open_play' : body.gameFormat;
+  if (!GAME_FORMATS.includes(gameFormat)) {
+    return bad(res, 400, 'Pick a game format: Open Play, Round Robin, Popcorn, or King of the Court.');
+  }
+  const courtCount = body.courtCount === undefined || body.courtCount === null || body.courtCount === ''
+    ? 2 : Number(body.courtCount);
+  if (!Number.isInteger(courtCount) || courtCount < 1 || courtCount > 16) {
+    return bad(res, 400, 'Courts must be a whole number between 1 and 16.');
+  }
+  if (gameFormat === 'king_of_court' && courtCount < 2) {
+    return bad(res, 400, 'King of the Court needs at least 2 courts.');
+  }
+  if (body.showPodium !== undefined && typeof body.showPodium !== 'boolean') {
+    return bad(res, 400, 'Show podium must be true or false.');
+  }
+  const showPodium = body.showPodium === undefined ? 1 : (body.showPodium ? 1 : 0);
+  const roundsTarget = body.roundsTarget === undefined || body.roundsTarget === null || body.roundsTarget === ''
+    ? 6 : Number(body.roundsTarget);
+  if (!Number.isInteger(roundsTarget) || roundsTarget < 1 || roundsTarget > 30) {
+    return bad(res, 400, 'Rounds must be a whole number between 1 and 30.');
+  }
+
   // Recommended/suggested PPI range removed (Larry, Dec 10, 2026): the
   // columns stay dormant for old rows, but new sessions never set them,
   // whatever a stale client sends.
@@ -1856,10 +2471,12 @@ app.post('/api/sessions', (req, res) => {
     if (!token) throw new Error('session token collision');
     const info = db.prepare(
       `INSERT INTO sessions (token, title, location, note, starts_at, ends_at, timezone,
-         spots, courts_reserved, suggested_min, suggested_max, crew_id, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         spots, courts_reserved, suggested_min, suggested_max, crew_id, created_by, created_at,
+         game_format, court_count, show_podium, rounds_target)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(token, title, location, note, startsAt.toISOString(), endsAt.toISOString(), timezone,
-      spots, body.courtsReserved ? 1 : 0, suggestedMin, suggestedMax, crewId, p.id, ts);
+      spots, body.courtsReserved ? 1 : 0, suggestedMin, suggestedMax, crewId, p.id, ts,
+      gameFormat, courtCount, showPodium, roundsTarget);
     const id = Number(info.lastInsertRowid);
     db.prepare(
       "INSERT INTO session_signups (session_id, player_id, status, created_at) VALUES (?, ?, 'confirmed', ?)"
@@ -1902,7 +2519,7 @@ app.post('/api/sessions/:token/join', (req, res) => sessionAction(req, res, (s, 
     'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
   if (existing && existing.status !== 'declined') return { session: sessionView(s, p.id) }; // duplicate join: no change
   if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so sign-up is closed.'] };
-  if (sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) {
+  if (sessionIsFinished(s)) {
     return { httpError: [400, 'This sesh is over, so sign-up is closed.'] };
   }
   // Changing your mind after declining is a FRESH sign-up: delete and
@@ -1931,7 +2548,7 @@ app.post('/api/sessions/:token/decline', (req, res) => sessionAction(req, res, (
     return { httpError: [400, "You organized this sesh, so you can't decline it — cancel it instead."] };
   }
   if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so there is nothing to decline.'] };
-  if (sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) {
+  if (sessionIsFinished(s)) {
     return { httpError: [400, 'This sesh is over, so there is nothing to decline.'] };
   }
   const mine = db.prepare(
@@ -2036,29 +2653,30 @@ app.post('/api/sessions/:token/remove-from-my-page', (req, res) => sessionAction
     crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) };
 }));
 
-/* Everything still ahead of a player: sessions they organized or signed
-   up for (confirmed or waitlisted). Larry, Dec 10, 2026: a cancelled or
+/* Everything still ahead of a player: sessions they organized, signed
+   up for (confirmed or waitlisted), or — since Dec 11 — were invited
+   to with their crew, answered or not, so the I'm in / I'm out is on
+   Home with no text required. Larry, Dec 10, 2026: a cancelled or
    ended sesh gets OUT of Home/Upcoming immediately, for the organizer
    and everybody signed up — cancelled, scheduled end time reached
    (ends_at is stored in UTC, so this is timezone-proof; the session
    timezone is display-only), or started and its Quick Pickle Sesh ended
-   early. A sesh in progress right now stays, so people can start it and
-   log games. Nothing is deleted: games, ratings and history stay, and
-   the invite link still shows the cancelled/ended status. */
+   early. The one exception is a format sesh with rounds under way,
+   which is still in progress past its scheduled end until the
+   organizer ends it. Declined and removed-from-my-page seshes stay
+   off. Nothing is deleted: games, ratings and history stay, and the
+   invite link still shows the cancelled/ended status. */
 app.get('/api/players/:id/sessions', (req, res) => {
   autoStartDueSessions();
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
-  const rows = db.prepare(
-    `SELECT s.* FROM sessions s
-     WHERE s.ends_at > ?
-       AND s.cancelled_at IS NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM crews c WHERE c.id = s.started_crew_id AND c.ended_at IS NOT NULL)
-       AND (s.created_by = ? OR EXISTS (
-         SELECT 1 FROM session_signups su WHERE su.session_id = s.id AND su.player_id = ? AND su.status IN ('confirmed', 'waitlisted')))
-     ORDER BY s.starts_at ASC, s.id ASC`
-  ).all(nowIso(), p.id, p.id);
+  const rows = playerSessionCandidates(p.id).filter(s => {
+    if (sessionIsFinished(s)) return false;
+    const a = sessionAudience(s, p.id);
+    if (a.hidden || a.status === 'declined') return false;
+    return a.isOrganizer || a.status === 'confirmed' ||
+      a.status === 'waitlisted' || a.invitedCrewMember;
+  });
   res.json({ sessions: rows.map(s => sessionView(s, p.id)) });
 });
 
