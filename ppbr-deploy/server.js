@@ -1468,6 +1468,7 @@ function sessionView(s, viewerId) {
     organizer: publicPlayer(getPlayer(s.created_by)),
     confirmed,
     waitlist: people('waitlisted'),
+    declined: people('declined'),
     confirmedCount: confirmed.length,
     spotsLeft: Math.max(0, s.spots - confirmed.length),
     cancelledAt: s.cancelled_at || null,
@@ -1660,11 +1661,15 @@ function sessionAction(req, res, fn) {
 app.post('/api/sessions/:token/join', (req, res) => sessionAction(req, res, (s, p) => {
   const existing = db.prepare(
     'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
-  if (existing) return { session: sessionView(s, p.id) }; // duplicate join: no change
+  if (existing && existing.status !== 'declined') return { session: sessionView(s, p.id) }; // duplicate join: no change
   if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so sign-up is closed.'] };
   if (sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) {
     return { httpError: [400, 'This sesh is over, so sign-up is closed.'] };
   }
+  // Changing your mind after declining is a FRESH sign-up: delete and
+  // re-insert below, so the new row id puts you at the back of the line,
+  // never ahead of people who waitlisted while you were out.
+  if (existing) db.prepare('DELETE FROM session_signups WHERE id = ?').run(existing.id);
   const n = db.prepare(
     "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'"
   ).get(s.id).n;
@@ -1673,6 +1678,31 @@ app.post('/api/sessions/:token/join', (req, res) => sessionAction(req, res, (s, 
     .run(s.id, p.id, status, nowIso());
   if (status === 'confirmed') addConfirmedToStartedSesh(s, p.id);
   return { session: sessionView(s, p.id) };
+}));
+
+/* Decline is a real, persisted RSVP (Larry, Dec 10, 2026: Join /
+   Decline at the very top of the invite), not a local hide: the player
+   shows under Declined, the sesh leaves their Home/Upcoming, and they
+   can change their mind with Join anytime it is still on. Declining a
+   confirmed spot promotes the earliest waitlisted player in the same
+   transaction. The organizer cannot decline their own sesh — they
+   cancel it instead. */
+app.post('/api/sessions/:token/decline', (req, res) => sessionAction(req, res, (s, p) => {
+  if (s.created_by === p.id) {
+    return { httpError: [400, "You organized this sesh, so you can't decline it — cancel it instead."] };
+  }
+  if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so there is nothing to decline.'] };
+  if (sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) {
+    return { httpError: [400, 'This sesh is over, so there is nothing to decline.'] };
+  }
+  const mine = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
+  if (mine && mine.status === 'declined') return { session: sessionView(s, p.id) }; // already declined
+  if (mine) db.prepare("UPDATE session_signups SET status = 'declined' WHERE id = ?").run(mine.id);
+  else db.prepare("INSERT INTO session_signups (session_id, player_id, status, created_at) VALUES (?, ?, 'declined', ?)")
+    .run(s.id, p.id, nowIso());
+  if (mine && mine.status === 'confirmed') promoteSessionWaitlist(s.id);
+  return { session: sessionView(sessionByToken(s.token), p.id) };
 }));
 
 app.post('/api/sessions/:token/leave', (req, res) => sessionAction(req, res, (s, p) => {
@@ -1773,7 +1803,7 @@ app.get('/api/players/:id/sessions', (req, res) => {
        AND NOT EXISTS (
          SELECT 1 FROM crews c WHERE c.id = s.started_crew_id AND c.ended_at IS NOT NULL)
        AND (s.created_by = ? OR EXISTS (
-         SELECT 1 FROM session_signups su WHERE su.session_id = s.id AND su.player_id = ?))
+         SELECT 1 FROM session_signups su WHERE su.session_id = s.id AND su.player_id = ? AND su.status IN ('confirmed', 'waitlisted')))
      ORDER BY s.starts_at ASC, s.id ASC`
   ).all(nowIso(), p.id, p.id);
   res.json({ sessions: rows.map(s => sessionView(s, p.id)) });
