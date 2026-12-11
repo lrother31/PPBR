@@ -2073,7 +2073,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 function renderSession() {
   const s = currentSession;
   if (!s) return;
-  const confirmed = s.confirmed || [], waitlist = s.waitlist || [], declined = s.declined || [];
+  const confirmed = s.confirmed || [], waitlist = s.waitlist || [];
   const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : confirmed.length;
   const left = s.spotsLeft !== null && s.spotsLeft !== undefined ? s.spotsLeft : Math.max(0, s.spots - count);
   const cancelled = !!s.cancelledAt, started = !!s.startedCrewId;
@@ -2097,7 +2097,7 @@ function renderSession() {
   } else if (amConfirmed) {
     eyebrow = 'Upcoming sesh';
     banner = `<div class="sess-confirm"><div class="sess-check">✓</div>
-      <div><h1>You're in!</h1><p>Your spot is saved. ${esc(sessDayLine(s))}</p><p>${esc(sessGoLiveLine(s))}</p></div></div>`;
+      <div><h1>You're in!</h1><p>Your spot is saved. ${esc(sessDayLine(s))}</p></div></div>`;
   } else if (s.myStatus === 'waitlisted') {
     eyebrow = 'Upcoming sesh';
     banner = `<div class="sess-confirm wait"><div class="sess-check">⏳</div>
@@ -2160,6 +2160,13 @@ function renderSession() {
     actions = shareLinks; // the RSVP lives at the top — no duplicate join button
   }
 
+  /* Go-live note: small muted text at the very bottom of the card,
+     after the actions (Larry, Dec 10, 2026 — "it doesn't have to be
+     like big anywhere"). Organizer/confirmed only, and only before
+     the sesh starts; never once live, cancelled, or ended. */
+  const goLiveNote = (!cancelled && !ended && !started && amConfirmed)
+    ? `<p class="sess-fine">${esc(sessGoLiveLine(s))}</p>` : '';
+
   $('session-wrap').innerHTML = `
     ${me ? '<button class="btn sess-back" type="button" data-sess="home">← Home</button>' : ''}
     <div class="card sess-card">
@@ -2185,10 +2192,8 @@ function renderSession() {
       ${waitlist.length ? `
         <div class="sess-section-head"><h2>Waitlist</h2><span>${waitlist.length} waiting</span></div>
         <div class="sess-roster">${waitlist.map((p, i) => sessTile(p, i + 1)).join('')}</div>` : ''}
-      ${declined.length ? `
-        <div class="sess-section-head"><h2>Out</h2><span>${declined.length}</span></div>
-        <p class="sess-declined">${declined.map(p => esc(p.name)).join(' · ')}</p>` : ''}
       ${actions}
+      ${goLiveNote}
     </div>`;
 
   $('session-wrap').querySelectorAll('[data-sess]').forEach(b =>
