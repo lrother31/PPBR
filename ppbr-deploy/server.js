@@ -1432,6 +1432,15 @@ const SESSION_START_LATE_MS = 12 * 60 * 60 * 1000; // start allowed up to 12h af
 const sessionByToken = (token) =>
   db.prepare('SELECT * FROM sessions WHERE token = ?').get(String(token || ''));
 
+/* When a scheduled sesh was started and its Quick Pickle Sesh has since
+   been ended, that end time — the sesh is over even if the scheduled
+   end time is still ahead (they wrapped up early). */
+function sessionStartedEndedAt(s) {
+  if (!s.started_crew_id) return null;
+  const crew = db.prepare('SELECT ended_at FROM crews WHERE id = ?').get(s.started_crew_id);
+  return (crew && crew.ended_at) || null;
+}
+
 function sessionView(s, viewerId) {
   const signups = db.prepare(
     'SELECT * FROM session_signups WHERE session_id = ? ORDER BY id ASC').all(s.id);
@@ -1463,6 +1472,7 @@ function sessionView(s, viewerId) {
     spotsLeft: Math.max(0, s.spots - confirmed.length),
     cancelledAt: s.cancelled_at || null,
     startedCrewId: s.started_crew_id || null,
+    startedEndedAt: sessionStartedEndedAt(s),
     myStatus: mine ? mine.status : null,
     isOrganizer: !!viewerId && viewerId === s.created_by,
     createdAt: s.created_at,
@@ -1493,7 +1503,7 @@ function addConfirmedToStartedSesh(s, playerId) {
    promote anybody. */
 function promoteSessionWaitlist(sessionId) {
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
-  if (!s || s.cancelled_at || Date.now() >= new Date(s.ends_at).getTime()) return;
+  if (!s || s.cancelled_at || sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) return;
   for (;;) {
     const n = db.prepare(
       "SELECT COUNT(*) AS n FROM session_signups WHERE session_id = ? AND status = 'confirmed'"
@@ -1652,7 +1662,7 @@ app.post('/api/sessions/:token/join', (req, res) => sessionAction(req, res, (s, 
     'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
   if (existing) return { session: sessionView(s, p.id) }; // duplicate join: no change
   if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so sign-up is closed.'] };
-  if (Date.now() >= new Date(s.ends_at).getTime()) {
+  if (sessionStartedEndedAt(s) || Date.now() >= new Date(s.ends_at).getTime()) {
     return { httpError: [400, 'This sesh is over, so sign-up is closed.'] };
   }
   const n = db.prepare(
@@ -1745,14 +1755,23 @@ app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s,
 }));
 
 /* Everything still ahead of a player: sessions they organized or signed
-   up for, until the end time passes. A cancelled session stays listed
-   until then, so the people who signed up actually see the cancellation. */
+   up for (confirmed or waitlisted). Larry, Dec 10, 2026: a cancelled or
+   ended sesh gets OUT of Home/Upcoming immediately, for the organizer
+   and everybody signed up — cancelled, scheduled end time reached
+   (ends_at is stored in UTC, so this is timezone-proof; the session
+   timezone is display-only), or started and its Quick Pickle Sesh ended
+   early. A sesh in progress right now stays, so people can start it and
+   log games. Nothing is deleted: games, ratings and history stay, and
+   the invite link still shows the cancelled/ended status. */
 app.get('/api/players/:id/sessions', (req, res) => {
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const rows = db.prepare(
     `SELECT s.* FROM sessions s
      WHERE s.ends_at > ?
+       AND s.cancelled_at IS NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM crews c WHERE c.id = s.started_crew_id AND c.ended_at IS NOT NULL)
        AND (s.created_by = ? OR EXISTS (
          SELECT 1 FROM session_signups su WHERE su.session_id = s.id AND su.player_id = ?))
      ORDER BY s.starts_at ASC, s.id ASC`
