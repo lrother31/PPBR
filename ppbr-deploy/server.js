@@ -18,6 +18,7 @@ app.use(express.json({ limit: '4mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const VETO_WINDOW_MS = 24 * 60 * 60 * 1000; // 24h from when the score is ENTERED
+const SESH_KEEP_MS = 24 * 60 * 60 * 1000; // an over sesh stays for final stats, then clutter goes
 
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');
@@ -357,7 +358,7 @@ app.get('/api/players/:id', (req, res) => {
   autoStartDueSessions(); // crews + Log game picker are never behind the clock
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
-  res.json({ player: publicPlayer(p), crews: playerCrews(p.id) });
+  res.json({ player: publicPlayer(p), crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) });
 });
 
 app.post('/api/players/:id/photo', (req, res) => {
@@ -721,14 +722,102 @@ app.post('/api/admin/feedback-list', (req, res) => {
 
 /* ---------------- crew join / roster ---------------- */
 
+/* Sesh lifecycle (Larry, Dec 10, 2026). A sesh is one outing, not a
+   standing crew: enjoy the final stats, then it comes off everybody's
+   page by itself. Games, PPI and game history are NEVER deleted.
+   - Ended by hand ("This sesh is over"): over at ended_at, gone 24h later.
+   - Scheduled and nobody closed it: over at the scheduled ends_at
+     (game logging locks then), gone 24h after that.
+   - Ad hoc and nobody closed it: there is no scheduled end, so it
+     stays live/loggable during the window and disappears 24h after
+     its last COUNTED game, or 24h after creation if no game counted.
+     (Calling it "over" at the last game would block the next game.)
+   Regular crews have no lifecycle and never expire. All times UTC. */
+function crewSeshLifecycle(crew, now = Date.now()) {
+  if (!crew || crew.kind !== 'sesh') return null;
+  const session = db.prepare('SELECT * FROM sessions WHERE started_crew_id = ?').get(crew.id) || null;
+  let overAt = null, basis = null;
+  if (crew.ended_at) {
+    overAt = basis = crew.ended_at;
+  } else if (session) {
+    basis = session.ends_at;
+    if (now >= new Date(session.ends_at).getTime()) overAt = session.ends_at;
+  } else {
+    const last = db.prepare(
+      "SELECT MAX(created_at) AS at FROM games WHERE crew_id = ? AND status = 'counted'"
+    ).get(crew.id);
+    basis = (last && last.at) || crew.created_at;
+  }
+  const expiresAt = new Date(new Date(basis).getTime() + SESH_KEEP_MS).toISOString();
+  return {
+    seshStatus: now >= new Date(expiresAt).getTime() ? 'expired' : overAt ? 'over' : 'live',
+    isOver: !!overAt,
+    overAt,
+    expiresAt,
+    scheduledStartsAt: session ? session.starts_at : null,
+    scheduledEndsAt: session ? session.ends_at : null,
+  };
+}
+
+function sessionLifecycle(s, now = Date.now()) {
+  if (s.cancelled_at) {
+    return { seshStatus: 'cancelled', isOver: false, overAt: null, expiresAt: null };
+  }
+  const crew = s.started_crew_id
+    ? db.prepare('SELECT * FROM crews WHERE id = ?').get(s.started_crew_id) : null;
+  if (crew) {
+    const life = crewSeshLifecycle(crew, now);
+    return { seshStatus: life.seshStatus, isOver: life.isOver, overAt: life.overAt, expiresAt: life.expiresAt };
+  }
+  const overAt = now >= new Date(s.ends_at).getTime() ? s.ends_at : null;
+  const expiresAt = new Date(new Date(s.ends_at).getTime() + SESH_KEEP_MS).toISOString();
+  return {
+    seshStatus: now >= new Date(expiresAt).getTime() ? 'expired' : overAt ? 'over' : 'pending',
+    isOver: !!overAt, overAt, expiresAt,
+  };
+}
+
 /* A player's crews, with kind (crew | sesh), creator and member count —
-   powers the crew switcher on the Crew tab. */
+   powers the stacked Crew tab and the Log game picker. A sesh this
+   player removed from their own page, and any sesh past its 24-hour
+   window, is excluded here on the server; regular crews always stay. */
 function playerCrews(playerId) {
-  return db.prepare(`SELECT c.id, c.name, c.join_code AS joinCode, c.kind, c.created_by AS createdBy, c.ended_at AS endedAt,
-      c.show_awards AS showAwards, m.show_awards AS myShowAwards,
+  return db.prepare(`SELECT c.*, c.join_code AS joinCode, c.created_by AS createdBy, c.ended_at AS endedAt,
+      c.created_at AS createdAt, c.show_awards AS showAwards, m.show_awards AS myShowAwards,
       (SELECT COUNT(*) FROM crew_members mm WHERE mm.crew_id = c.id) AS memberCount
-    FROM crews c JOIN crew_members m ON m.crew_id = c.id WHERE m.player_id = ? ORDER BY c.id`).all(playerId)
-    .map(c => ({ ...c, showAwards: c.showAwards !== 0, myShowAwards: c.myShowAwards !== 0 }));
+    FROM crews c JOIN crew_members m ON m.crew_id = c.id
+    WHERE m.player_id = ? AND m.hidden_at IS NULL ORDER BY c.id`).all(playerId)
+    .map(c => {
+      const life = crewSeshLifecycle(c);
+      return {
+        id: c.id, name: c.name, joinCode: c.joinCode, kind: c.kind,
+        createdBy: c.createdBy, endedAt: c.endedAt, createdAt: c.createdAt,
+        showAwards: c.showAwards !== 0, myShowAwards: c.myShowAwards !== 0,
+        memberCount: c.memberCount,
+        ...(life || { seshStatus: null, isOver: false, overAt: null, expiresAt: null,
+          scheduledStartsAt: null, scheduledEndsAt: null }),
+      };
+    })
+    .filter(c => c.seshStatus !== 'expired');
+}
+
+/* Scheduled seshes for the top of the Crew tab that are NOT already
+   represented by a started Quick Pickle Sesh crew: pending ones the
+   player hosts or is confirmed in (never waitlisted/out/cancelled),
+   plus a never-started sesh still inside its 24-hour over window.
+   Once a sesh starts, its crew row is the one and only entry. */
+function playerSeshSessions(playerId) {
+  return db.prepare(
+    `SELECT s.* FROM sessions s
+     JOIN session_signups su ON su.session_id = s.id
+     WHERE su.player_id = ? AND su.status = 'confirmed' AND su.hidden_at IS NULL
+       AND s.cancelled_at IS NULL
+       AND (s.started_crew_id IS NULL OR NOT EXISTS (
+         SELECT 1 FROM crews c WHERE c.id = s.started_crew_id))
+     ORDER BY s.starts_at ASC, s.id ASC`
+  ).all(playerId)
+    .filter(s => sessionLifecycle(s).seshStatus !== 'expired')
+    .map(s => sessionView(s, playerId));
 }
 
 /* A unique shareable join code from a crew/sesh name ("OCOTILLO-CREW-K7QX"),
@@ -824,8 +913,10 @@ app.post('/api/crews/:id/my-awards-setting', (req, res) => {
   res.json({ crewId: crew.id, myShowAwards: showAwards, crews: playerCrews(p.id) });
 });
 
-/* End a Quick Pickle Sesh (its creator only). The sesh's games and awards
-   stay as the final breakdown; no new games can be logged in it. */
+/* "This sesh is over" (Larry, Dec 10, 2026; organizer/creator only).
+   The sesh's games and awards stay as the final breakdown; no new
+   games can be logged in it, and it leaves everybody's page 24 hours
+   later unless they remove it from their own page first. */
 app.post('/api/crews/:id/end', (req, res) => {
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
   if (!crew) return bad(res, 404, 'Crew not found.');
@@ -835,6 +926,8 @@ app.post('/api/crews/:id/end', (req, res) => {
   if (crew.kind !== 'sesh') return bad(res, 400, 'Only a Quick Pickle Sesh can be ended — regular crews keep going.');
   if (crew.ended_at) return bad(res, 400, 'This sesh has already ended.');
   if (crew.created_by !== p.id) return bad(res, 403, 'Only the player who started this sesh can end it.');
+  const life = crewSeshLifecycle(crew);
+  if (life.isOver || life.seshStatus === 'expired') return bad(res, 400, 'This sesh is already over.');
   const ts = nowIso();
   tx(() => {
     db.prepare('UPDATE crews SET ended_at = ? WHERE id = ?').run(ts, crew.id);
@@ -842,6 +935,29 @@ app.post('/api/crews/:id/end', (req, res) => {
       .run(crew.id, p.id, 'join', `${p.name} ended the sesh — final breakdown is locked in`, ts);
   });
   res.json({ ended: true, endedAt: ts });
+});
+
+/* "Remove from my page" (Larry, Dec 10, 2026): after a sesh is over,
+   any member can take it off their OWN Crew page and Log game picker
+   right away. Persisted on their membership; everybody else, the
+   games, PPI and history are untouched. */
+app.post('/api/crews/:id/remove-from-my-page', (req, res) => {
+  const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
+  if (!crew) return bad(res, 404, 'Crew not found.');
+  const p = getPlayer(Number((req.body || {}).playerId));
+  if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
+  if (crew.kind !== 'sesh') return bad(res, 400, 'Regular crews stay on your page — leave the crew instead.');
+  const member = db.prepare('SELECT * FROM crew_members WHERE crew_id = ? AND player_id = ?').get(crew.id, p.id);
+  if (!member) return bad(res, 403, 'You are not a member of this sesh.');
+  const life = crewSeshLifecycle(crew);
+  if (!life.isOver && life.seshStatus !== 'expired') {
+    return bad(res, 400, 'This sesh is still going — it can come off your page once it is over.');
+  }
+  if (!member.hidden_at) {
+    db.prepare('UPDATE crew_members SET hidden_at = ? WHERE crew_id = ? AND player_id = ?')
+      .run(nowIso(), crew.id, p.id);
+  }
+  res.json({ removed: true, crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) });
 });
 
 /* Delete a crew or sesh outright: only its creator, and only while it has
@@ -1142,7 +1258,7 @@ app.get('/api/crews/:id', (req, res) => {
     };
   }
 
-  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, showAwards: crew.show_awards !== 0 }, myShowAwards, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
+  res.json({ crew: { id: crew.id, name: crew.name, joinCode: crew.join_code, kind: crew.kind || 'crew', createdBy: crew.created_by || null, endedAt: crew.ended_at || null, createdAt: crew.created_at, showAwards: crew.show_awards !== 0, ...(crewSeshLifecycle(crew) || { seshStatus: null, isOver: false, overAt: null, expiresAt: null, scheduledStartsAt: null, scheduledEndsAt: null }) }, myShowAwards, roster, activity, dailyMovers, surgeToday, dailyPickles, dailyGherkins, dailyWinners, dailyAlmost, awardHistory, seshAwards });
 });
 
 /* Add an EXISTING player (found via the name search) to a crew. The adder
@@ -1152,7 +1268,8 @@ app.get('/api/crews/:id', (req, res) => {
 app.post('/api/crews/:id/add-member', (req, res) => {
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
   if (!crew) return bad(res, 404, 'Crew not found.');
-  if (crew.ended_at) return bad(res, 400, 'This sesh has ended — no new members can be added.');
+  const addLife = crewSeshLifecycle(crew);
+  if (addLife && (addLife.isOver || addLife.seshStatus === 'expired')) return bad(res, 400, 'This sesh is over — no new members can be added.');
   const { playerId, memberId } = req.body || {};
   const adder = getPlayer(Number(playerId));
   if (!adder || adder.removed_at) return bad(res, 404, 'Player not found.');
@@ -1227,7 +1344,8 @@ app.post('/api/games', (req, res) => {
   if (crewId !== undefined && crewId !== null && crewId !== '') {
     crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(crewId));
     if (!crew) return bad(res, 404, 'Crew not found.');
-    if (crew.ended_at) return bad(res, 400, 'This sesh has ended — its final breakdown is locked in. Start a new sesh or switch crews to keep logging.');
+    const gameLife = crewSeshLifecycle(crew);
+    if (gameLife && (gameLife.isOver || gameLife.seshStatus === 'expired')) return bad(res, 400, 'This sesh is over — its final breakdown is locked in. Start a new sesh or switch crews to keep logging.');
   }
   /* The four players: either the explicit a1/a2/b1/b2 form (submitter must
      be one of the four) or the usual form where the submitter IS a1 and
@@ -1432,7 +1550,6 @@ app.get('/api/players/:id/history', (req, res) => {
 
 const SESSION_START_GRACE_MS = 15 * 60 * 1000;  // clock skew / "starting now"
 const SESSION_MAX_MS = 24 * 60 * 60 * 1000;
-const SESSION_START_LATE_MS = 12 * 60 * 60 * 1000; // manual start allowed up to 12h after the end
 const SESSION_AUTO_START_LEAD_MS = 60 * 60 * 1000; // goes live 1h before it begins
 const SESSION_AUTO_START_SWEEP_MS = 30 * 1000;
 
@@ -1458,6 +1575,10 @@ function sessionView(s, viewerId) {
   const confirmed = people('confirmed');
   const crew = s.crew_id ? db.prepare('SELECT id, name FROM crews WHERE id = ?').get(s.crew_id) : null;
   const mine = viewerId ? signups.find(r => r.player_id === viewerId) : null;
+  const life = sessionLifecycle(s);
+  const myCrewHidden = !!(viewerId && s.started_crew_id && db.prepare(
+    'SELECT hidden_at FROM crew_members WHERE crew_id = ? AND player_id = ?'
+  ).get(s.started_crew_id, viewerId)?.hidden_at);
   return {
     id: s.id,
     token: s.token,
@@ -1482,6 +1603,11 @@ function sessionView(s, viewerId) {
     cancelledAt: s.cancelled_at || null,
     startedCrewId: s.started_crew_id || null,
     startedEndedAt: sessionStartedEndedAt(s),
+    seshStatus: life.seshStatus,
+    isOver: life.isOver,
+    overAt: life.overAt,
+    expiresAt: life.expiresAt,
+    removedFromMyPage: !!(mine && mine.hidden_at) || myCrewHidden,
     myStatus: mine ? mine.status : null,
     isOrganizer: !!viewerId && viewerId === s.created_by,
     createdAt: s.created_at,
@@ -1570,7 +1696,7 @@ function convertSessionToSesh(s, actor) {
    early) never restarts; and the window closes at the scheduled end —
    a server that was down catches up any time before the end, but a
    sesh that is already over is never resurrected into people's crew
-   lists (the manual button's 12h late window is unchanged). Times are
+   lists. A manual tap follows the same lifecycle lock. Times are
    UTC ISO, so this is timezone-proof. A sweep failure is logged and
    swallowed: it must never take Home down with it. */
 function autoStartDueSessions(now = Date.now()) {
@@ -1856,14 +1982,21 @@ app.post('/api/sessions/:token/cancel', (req, res) => sessionAction(req, res, (s
 
 /* Game day, by hand: the creator or any confirmed player can start it
    earlier than the one-hour auto-start — the organizer running late
-   should not hold up the courts — and it is idempotent: starting again
-   (or tapping after it went live by itself) returns the same sesh. */
+   should not hold up the courts — and it is idempotent while live:
+   starting again (or tapping after it went live by itself) returns the
+   same sesh. The lifecycle lock is absolute, though: once a scheduled
+   sesh is over (scheduled end reached or ended by hand) or expired,
+   no manual tap can start or resurrect it. */
 app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s, p) => {
   if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so it cannot be started.'] };
   const mine = db.prepare(
     'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
   if (s.created_by !== p.id && (!mine || mine.status !== 'confirmed')) {
     return { httpError: [403, 'Only the organizer or a confirmed player can start this sesh.'] };
+  }
+  const life = sessionLifecycle(s);
+  if (life.isOver || life.seshStatus === 'expired') {
+    return { httpError: [400, 'This sesh is over, so it cannot be started now.'] };
   }
   if (s.started_crew_id) {
     const crew = db.prepare('SELECT id FROM crews WHERE id = ?').get(s.started_crew_id);
@@ -1875,12 +2008,32 @@ app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s,
     db.prepare('UPDATE sessions SET started_crew_id = NULL WHERE id = ?').run(s.id);
     s = sessionByToken(s.token);
   }
-  if (Date.now() > new Date(s.ends_at).getTime() + SESSION_START_LATE_MS) {
-    return { httpError: [400, 'This sesh ended a while ago, so it cannot be started now.'] };
-  }
   const crewId = convertSessionToSesh(s, p);
   if (!crewId) return { httpError: [500, 'Could not create a join code — try again.'] };
   return { session: sessionView(sessionByToken(s.token), p.id), crewId, crews: playerCrews(p.id) };
+}));
+
+/* "Remove from my page" on a scheduled sesh screen: confirmed players
+   only, once it is over. Hides the sign-up and, if it started, that
+   player's sesh-crew membership too — one player, nobody else. */
+app.post('/api/sessions/:token/remove-from-my-page', (req, res) => sessionAction(req, res, (s, p) => {
+  const mine = db.prepare(
+    'SELECT * FROM session_signups WHERE session_id = ? AND player_id = ?').get(s.id, p.id);
+  if (!mine || mine.status !== 'confirmed') {
+    return { httpError: [403, 'Only a confirmed player can remove this sesh from their page.'] };
+  }
+  const life = sessionLifecycle(s);
+  if (!life.isOver && life.seshStatus !== 'expired') {
+    return { httpError: [400, 'This sesh is still going — it can come off your page once it is over.'] };
+  }
+  const ts = nowIso();
+  db.prepare('UPDATE session_signups SET hidden_at = COALESCE(hidden_at, ?) WHERE id = ?').run(ts, mine.id);
+  if (s.started_crew_id) {
+    db.prepare('UPDATE crew_members SET hidden_at = COALESCE(hidden_at, ?) WHERE crew_id = ? AND player_id = ?')
+      .run(ts, s.started_crew_id, p.id);
+  }
+  return { removed: true, session: sessionView(sessionByToken(s.token), p.id),
+    crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) };
 }));
 
 /* Everything still ahead of a player: sessions they organized or signed
