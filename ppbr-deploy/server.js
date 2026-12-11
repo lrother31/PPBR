@@ -376,7 +376,8 @@ app.get('/api/players/:id', (req, res) => {
   autoStartDueSessions(); // crews + Log game picker are never behind the clock
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
-  res.json({ player: publicPlayer(p), crews: playerCrews(p.id), seshSessions: playerSeshSessions(p.id) });
+  const crews = playerCrews(p.id);
+  res.json({ player: publicPlayer(p), crews, currentSeshes: currentSeshes(crews), seshSessions: playerSeshSessions(p.id) });
 });
 
 app.post('/api/players/:id/photo', (req, res) => {
@@ -946,6 +947,22 @@ function playerCrews(playerId) {
       };
     })
     .filter(c => c.seshStatus !== 'expired');
+}
+
+/* The sesh(es) a player is in RIGHT NOW (Larry, Dec 11, 2026: the big
+   Log game button should take them directly to the sesh they are
+   currently in). Built from playerCrews, so membership, hidden-from-
+   my-page and expiry are already honoured, and seshStatus is the one
+   lifecycle above: an immediate sesh not ended, a scheduled sesh once
+   it has gone live (auto-start, one hour before) and still in progress
+   -- including a format sesh with rounds under way past its scheduled
+   end. Future, over, cancelled and expired seshes are never here.
+   Most recently started/created first, so the button's direct jump is
+   the sesh they most likely just walked onto a court for. */
+function currentSeshes(crews) {
+  return (crews || [])
+    .filter(c => c.kind === 'sesh' && c.seshStatus === 'live')
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id - a.id);
 }
 
 /* Over or expired, by the one lifecycle above — so a format sesh with
