@@ -32,6 +32,7 @@ let playerBackView = 'crew';
 let dupPlayer = null;     // existing card offered by the duplicate-phone popup
 let pendingDuplicateGame = null; // exact score payload awaiting duplicate confirmation
 let mySessions = [];          // scheduled sessions I'm in / waitlisted for (Home "Upcoming")
+let mySeshSessions = [];      // pending/recently-over scheduled seshes not represented by a started crew
 let currentSession = null;    // session currently open in the session view
 let sessionPollTimer = null;  // 10s live-spots poll, only while the session view is open
 let sessionBusy = false;      // a join/leave/cancel/start request is in flight
@@ -450,7 +451,7 @@ async function showApp(opts = {}) {
 async function refreshAll() {
   if (!me) return;
   const data = await api(`/api/players/${me.id}`);
-  me = data.player; myCrews = data.crews;
+  me = data.player; myCrews = data.crews; mySeshSessions = data.seshSessions || [];
   const crew = currentCrew();
   if (crew) {
     crewDetail = await api(`/api/crews/${crew.id}?playerId=${me.id}`);
@@ -476,7 +477,7 @@ async function refreshMyCrews() {
   if (!me) return;
   try {
     const data = await api(`/api/players/${me.id}`);
-    me = data.player; myCrews = data.crews;
+    me = data.player; myCrews = data.crews; mySeshSessions = data.seshSessions || [];
     if (!logContext) renderLog();
     renderMyCrews();
   } catch { /* keep the list we have — the tabs must never break on this */ }
@@ -843,13 +844,19 @@ function renderLog() {
     pickCard.classList.add('hidden');
     scoreCard.classList.add('hidden');
     const list = $('log-picker-list');
-    if (!myCrews.length) {
-      list.innerHTML = '<p class="muted">You\'re not in any crews yet — start one on the Crew tab, or log a quick game below.</p>';
+    // Only live seshes can take a game (Larry, Dec 10, 2026): over,
+    // removed-from-my-page and expired seshes are out (the server also
+    // excludes removed/expired and locks over seshes). Seshes first.
+    const loggable = myCrews
+      .filter(c => c.kind !== 'sesh' || c.seshStatus === 'live')
+      .sort((a, b) => (a.kind === 'sesh' ? 0 : 1) - (b.kind === 'sesh' ? 0 : 1));
+    if (!loggable.length) {
+      list.innerHTML = '<p class="muted">You\'re not in any crews or live seshes yet — start one on the Crew tab, or log a quick game below.</p>';
     } else {
-      list.innerHTML = myCrews.map(c => `
+      list.innerHTML = loggable.map(c => `
         <button class="crew-row" data-log-crew-id="${c.id}">
-          <span class="crew-row-name">${c.kind === 'sesh' ? '⚡' : '👥'} ${c.name}</span>
-          <span class="muted small">${c.memberCount} player${c.memberCount === 1 ? '' : 's'}${c.endedAt ? ' • ended' : ''}</span>
+          <span class="crew-row-name">${c.kind === 'sesh' ? '⚡' : '👥'} ${esc(c.name)}</span>
+          <span class="muted small">${c.memberCount} player${c.memberCount === 1 ? '' : 's'}${c.kind === 'sesh' ? ' • live' : ''}</span>
         </button>`).join('');
       list.querySelectorAll('[data-log-crew-id]').forEach(b =>
         b.addEventListener('click', () => pickLogCrew(Number(b.dataset.logCrewId))));
@@ -887,7 +894,7 @@ function renderLog() {
 
 async function pickLogCrew(id) {
   const crew = myCrews.find(c => c.id === id);
-  if (crew && crew.endedAt) { toast('That sesh has ended — its breakdown is locked in. Pick another crew, or log a quick game.'); return; }
+  if (crew && crew.kind === 'sesh' && crew.seshStatus !== 'live') { toast('That sesh is over — its breakdown is locked in. Pick another crew, or log a quick game.'); return; }
   logContext = { type: 'crew' };
   picks = { partner: null, opps: [] };
   await selectCrew(id); // sets the current crew (ppbr_crew_id) + refreshAll -> renderLog
@@ -1331,7 +1338,7 @@ function renderAwards() {
    returns the computed awards; these settings only show or hide award
    presentation: the five daily cards, Award history, and — for a sesh —
    the breakdown's award lines (#sesh-awards). The sesh card itself, its
-   status line (#sesh-sub), and the End this sesh button are NOT awards, so
+   status line (#sesh-sub), and the This sesh is over button are NOT awards, so
    they are never touched here and stay usable while awards are hidden. */
 function applyAwardVisibility(visible) {
   document.querySelectorAll('[data-award-card]').forEach(card => card.classList.toggle('hidden', !visible));
@@ -1416,20 +1423,52 @@ function renderNewCrewAwardsOption() {
   if (label) label.textContent = kind === 'sesh' ? 'Show awards for this sesh' : 'Show daily awards for this crew';
 }
 
+/* Crew tab stacked top to bottom (Larry, Dec 10, 2026): SESHES FIRST
+   — live, then pending scheduled, then recently over still inside
+   their 24-hour final-stats window — and regular CREWS SECOND. A
+   started scheduled sesh appears once, as its crew; the server sends
+   only unstarted scheduled seshes in mySeshSessions. */
 function renderMyCrews() {
   const list = $('my-crews-list');
   if (!list) return;
-  if (!myCrews.length) {
-    list.innerHTML = '<p class="muted">You\'re not in any crews yet — start one below, or join with a code on the sign-up screen.</p>';
+  const cur = currentCrew();
+  const rank = { live: 0, pending: 1, over: 2 };
+  const seshCrews = myCrews.filter(c => c.kind === 'sesh').map(c => ({
+    type: 'crew', status: c.seshStatus || 'live', crew: c,
+    at: c.isOver ? c.overAt : (c.scheduledStartsAt || c.createdAt),
+  }));
+  const seshSessions = (mySeshSessions || []).map(x => ({
+    type: 'session', status: x.seshStatus || 'pending', session: x,
+    at: x.isOver ? x.overAt : x.startsAt,
+  }));
+  const seshes = [...seshCrews, ...seshSessions].sort((a, b) =>
+    (rank[a.status] ?? 1) - (rank[b.status] ?? 1) ||
+    (a.status === 'over'
+      ? new Date(b.at) - new Date(a.at)
+      : new Date(a.at) - new Date(b.at)));
+  const crews = myCrews.filter(c => c.kind !== 'sesh');
+  if (!seshes.length && !crews.length) {
+    list.innerHTML = '<p class="muted">You\'re not in any seshes or crews yet — start one below, or join with a code on the sign-up screen.</p>';
     return;
   }
-  const cur = currentCrew();
-  list.innerHTML = myCrews.map(c => `
+  const crewRow = (c) => `
     <button class="crew-row${cur && c.id === cur.id ? ' selected' : ''}" data-crew-id="${c.id}">
-      <span class="crew-row-name">${c.kind === 'sesh' ? '⚡' : '👥'} ${c.name}</span>
-      <span class="muted small">${c.memberCount} player${c.memberCount === 1 ? '' : 's'}${c.createdBy === (me && me.id) ? ' • you started it' : ''}${c.endedAt ? ' • ended' : ''}${cur && c.id === cur.id ? ' • viewing' : ''}</span>
-    </button>`).join('');
-  list.querySelectorAll('.crew-row').forEach(b => b.addEventListener('click', () => selectCrew(Number(b.dataset.crewId))));
+      <span class="crew-row-name">${c.kind === 'sesh' ? '⚡' : '👥'} ${esc(c.name)}</span>
+      <span class="muted small crew-row-meta">${c.memberCount} player${c.memberCount === 1 ? '' : 's'}${c.kind === 'sesh' ? (c.isOver ? ' • over • final stats' : ' • live') : ''}${c.createdBy === (me && me.id) ? ' • you started it' : ''}${cur && c.id === cur.id ? ' • viewing' : ''}</span>
+    </button>`;
+  const sessionRow = (x) => `
+    <button class="crew-row" data-sesh-session-token="${esc(x.token)}">
+      <span class="crew-row-name">⚡ ${esc(sessTitle(x))}</span>
+      <span class="muted small crew-row-meta">${esc(fmtSessionWhen(x))} • ${x.confirmedCount} of ${x.spots}${x.isOver ? ' • over • final stats' : x.isOrganizer ? ' • you\'re hosting' : ' • you\'re in'}</span>
+    </button>`;
+  list.innerHTML =
+    (seshes.length ? `<h3 class="crew-section-title">⚡ Seshes</h3>` +
+      seshes.map(x => x.type === 'crew' ? crewRow(x.crew) : sessionRow(x.session)).join('') : '') +
+    (crews.length ? `<h3 class="crew-section-title">👥 Crews</h3>` + crews.map(crewRow).join('') : '');
+  list.querySelectorAll('[data-crew-id]').forEach(b =>
+    b.addEventListener('click', () => selectCrew(Number(b.dataset.crewId))));
+  list.querySelectorAll('[data-sesh-session-token]').forEach(b =>
+    b.addEventListener('click', () => openSession(b.dataset.seshSessionToken)));
 }
 
 function renderSesh() {
@@ -1442,10 +1481,10 @@ function renderSesh() {
     return;
   }
   card.classList.remove('hidden');
-  const ended = !!crewDetail.crew.endedAt;
+  const ended = !!crewDetail.crew.isOver;
   $('sesh-sub').textContent = ended
-    ? `This sesh has ended — final breakdown from ${sa.games} game${sa.games === 1 ? '' : 's'}.`
-    : `${sa.games} game${sa.games === 1 ? '' : 's'} so far — the breakdown updates as you play. The player who started the sesh can end it to lock in the final breakdown.`;
+    ? `This sesh is over — final stats from ${sa.games} game${sa.games === 1 ? '' : 's'}. It comes off your page on its own 24 hours after play ended.`
+    : `${sa.games} game${sa.games === 1 ? '' : 's'} so far — the breakdown updates as you play.`;
   if (!sa.games) {
     $('sesh-awards').innerHTML = '<p class="muted">No games yet — log the first one and the breakdown starts taking shape.</p>';
   } else {
@@ -1461,6 +1500,7 @@ function renderSesh() {
   }
   const canEnd = !ended && crewDetail.crew.createdBy === (me && me.id);
   $('btn-end-sesh').classList.toggle('hidden', !canEnd);
+  $('btn-remove-sesh').classList.toggle('hidden', !ended);
 }
 
 function renderCrew() {
@@ -1577,7 +1617,7 @@ function renderPlayerView(p, games, crews) {
     addWrap.innerHTML = '';
     if (me && crews && p.id !== me.id) {
       const theirIds = new Set(crews.map(c => c.id));
-      const mine = (myCrews || []).filter(c => !theirIds.has(c.id) && !c.endedAt);
+      const mine = (myCrews || []).filter(c => !theirIds.has(c.id) && (c.kind !== 'sesh' || c.seshStatus === 'live'));
       if (mine.length) {
         const title = document.createElement('p');
         title.className = 'muted small';
@@ -2138,7 +2178,9 @@ function renderSession() {
       <button type="button" data-sess="share">Share invite</button>
       <button type="button" data-sess="copy">Copy link</button></div>`;
   if (!cancelled && ended) {
-    actions = '<p class="sess-fine">This sesh has ended.</p>';
+    actions = '<p class="sess-fine">This sesh is over. It comes off your page on its own 24 hours after play ended.</p>' +
+      (me && amConfirmed && !s.removedFromMyPage
+        ? '<button class="btn secondary sess-btn" type="button" data-sess="remove-from-my-page">Remove from my page</button>' : '');
   } else if (!cancelled && started) {
     if (me && (s.isOrganizer || s.myStatus === 'confirmed')) {
       actions = `<button class="btn primary sess-btn" type="button" data-sess="open">Open the sesh</button>`;
@@ -2253,12 +2295,19 @@ async function sessionAction(action) {
     const d = await api(`/api/sessions/${encodeURIComponent(s.token)}/${action}`,
       { method: 'POST', body: { playerId: me.id } });
     if (d.crews) myCrews = d.crews;
+    if (d.seshSessions) mySeshSessions = d.seshSessions;
     currentSession = d.session || s;
     sessionBusy = false;
     await loadMySessions(); renderUpcoming();
     if (action === 'start') {
       toast('Sesh started — go log some games!');
       await openStartedSesh(d.crewId || currentSession.startedCrewId);
+      return;
+    }
+    if (action === 'remove-from-my-page') {
+      toast('Removed from your page. Your games and PPI stay.');
+      await refreshAll();
+      switchView('crew');
       return;
     }
     renderSession();
@@ -2681,10 +2730,23 @@ function wireEvents() {
 
   $('btn-end-sesh').addEventListener('click', async () => {
     const crew = currentCrew(); if (!crew) return;
-    if (!confirm(`End "${crew.name}"? The breakdown locks in as final and no more games can be logged in this sesh.`)) return;
+    if (!confirm(`This sesh is over? "${crew.name}" locks with the final stats and no more games can be logged in it. It comes off everybody's page 24 hours from now.`)) return;
     const msg = $('sesh-msg');
     try {
       await api(`/api/crews/${crew.id}/end`, { method: 'POST', body: { playerId: me.id } });
+      await refreshAll();
+    } catch (e) { msg.textContent = e.message; }
+  });
+
+  $('btn-remove-sesh').addEventListener('click', async () => {
+    const crew = currentCrew(); if (!crew) return;
+    if (!confirm(`Remove "${crew.name}" from your page? This only removes it for you — your games, PPI and history stay.`)) return;
+    const msg = $('sesh-msg');
+    try {
+      const d = await api(`/api/crews/${crew.id}/remove-from-my-page`, { method: 'POST', body: { playerId: me.id } });
+      if (d.crews) myCrews = d.crews;
+      if (d.seshSessions) mySeshSessions = d.seshSessions;
+      toast('Removed from your page. Your games and PPI stay.');
       await refreshAll();
     } catch (e) { msg.textContent = e.message; }
   });
