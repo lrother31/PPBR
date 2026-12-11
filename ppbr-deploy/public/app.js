@@ -530,6 +530,7 @@ function switchView(name) {
   for (const v of ['onboard', 'home', 'log', 'crew', 'players', 'player', 'explainer', 'why', 'feedback', 'plan', 'session']) {
     $(`view-${v}`).classList.toggle('hidden', v !== name);
   }
+  if (name === 'home' && me) loadMySessions().then(renderUpcoming); // fresh Upcoming every time Home opens — a sesh cancelled/ended elsewhere is gone, no restart needed
   if (name === 'players') renderDirectory();
   if (name === 'log') { logContext = null; renderLog(); } // opening the Log flow always starts at the picker
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
@@ -1810,12 +1811,22 @@ async function shareUrlOnly(url) {
  * unchanged session isn't re-rendered at all. Opening an invite link
  * is a preview only — nobody is ever auto-joined. */
 
+/* Home/Upcoming only ever shows a sesh that is still on (Larry,
+   Dec 10, 2026): not cancelled, scheduled end time not reached, and
+   not started-then-ended early. The server already excludes these;
+   this client check covers time passing while the app sits open.
+   endsAt is UTC, so the comparison is timezone-proof. */
+function isUpcomingSession(s) {
+  return !!s && !s.cancelledAt && !s.startedEndedAt &&
+    new Date(s.endsAt).getTime() > Date.now();
+}
+
 async function loadMySessions() {
   if (!me) { mySessions = []; return; }
   try {
     const d = await api(`/api/players/${me.id}/sessions`);
-    mySessions = d.sessions || [];
-  } catch { /* keep whatever we had; Home must never break on this */ }
+    mySessions = (d.sessions || []).filter(isUpcomingSession);
+  } catch { mySessions = mySessions.filter(isUpcomingSession); /* Home must never break on this */ }
 }
 
 function sessTz(s) {
@@ -1890,12 +1901,12 @@ function sessWaitlistPos(s) {
 function renderUpcoming() {
   const card = $('upcoming-card');
   if (!card) return;
-  card.classList.toggle('hidden', !mySessions.length);
+  mySessions = mySessions.filter(isUpcomingSession);
+  card.classList.toggle('hidden', !mySessions.length); // nothing upcoming = no card at all
   if (!mySessions.length) { $('upcoming-list').innerHTML = ''; return; }
   $('upcoming-list').innerHTML = mySessions.map(s => {
     const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : (s.confirmed || []).length;
-    const status = s.cancelledAt ? 'Cancelled'
-      : s.startedCrewId ? 'Started'
+    const status = s.startedCrewId ? 'Started'
       : s.isOrganizer ? 'Organizer'
       : s.myStatus === 'waitlisted' ? `Waitlist${sessWaitlistPos(s) ? ` #${sessWaitlistPos(s)}` : ''}`
       : "You're in";
@@ -2036,7 +2047,8 @@ function renderSession() {
   const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : confirmed.length;
   const left = s.spotsLeft !== null && s.spotsLeft !== undefined ? s.spotsLeft : Math.max(0, s.spots - count);
   const cancelled = !!s.cancelledAt, started = !!s.startedCrewId;
-  const past = new Date(s.endsAt).getTime() < Date.now();
+  const past = new Date(s.endsAt).getTime() <= Date.now();
+  const ended = !!s.startedEndedAt || past; // ended early, or the scheduled end time arrived
   const pos = sessWaitlistPos(s);
   const amConfirmed = s.myStatus === 'confirmed' || !!s.isOrganizer;
   const openShown = Math.min(left, 16);
@@ -2046,6 +2058,8 @@ function renderSession() {
     eyebrow = 'Sesh cancelled';
     banner = `<div class="sess-confirm bad"><div class="sess-check">✕</div>
       <div><h1>This sesh was cancelled</h1><p>The organizer called it off — no spots to grab here.</p></div></div>`;
+  } else if (ended) {
+    eyebrow = 'Sesh ended';
   } else if (started) {
     eyebrow = 'Sesh started';
     banner = `<div class="sess-confirm"><div class="sess-check">✓</div>
@@ -2071,7 +2085,9 @@ function renderSession() {
   const shareLinks = `<div class="sess-linkrow">
       <button type="button" data-sess="share">Share invite</button>
       <button type="button" data-sess="copy">Copy link</button></div>`;
-  if (!cancelled && started) {
+  if (!cancelled && ended) {
+    actions = '<p class="sess-fine">This sesh has ended.</p>';
+  } else if (!cancelled && started) {
     if (me && (s.isOrganizer || s.myStatus === 'confirmed')) {
       actions = `<button class="btn primary sess-btn" type="button" data-sess="open">Open the sesh</button>`;
     }
@@ -2091,8 +2107,6 @@ function renderSession() {
     actions = `${shareLinks}
       <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>
       <button class="sess-cant" type="button" data-sess="leave">Leave the waitlist</button>`;
-  } else if (!cancelled && past) {
-    actions = '<p class="sess-fine">This sesh has already passed.</p>';
   } else if (!cancelled) {
     actions = `<button class="btn primary sess-btn" type="button" data-sess="join">${left > 0 ? "I'm in" : 'Join waitlist'}</button>${shareLinks}`;
   }
@@ -2107,7 +2121,7 @@ function renderSession() {
       ${s.location ? `<div class="sess-where"><strong>${esc(s.location)}</strong></div>` : ''}
       <div class="sess-spots">
         <div class="sess-spots-top"><div class="sess-spots-count">${count} of ${s.spots} spots</div>
-        <div class="sess-spots-note">${cancelled ? 'Cancelled' : left > 0 ? `${left} spot${left === 1 ? '' : 's'} left` : `Full${waitlist.length ? ` · ${waitlist.length} waiting` : ''}`}</div></div>
+        <div class="sess-spots-note">${cancelled ? 'Cancelled' : ended ? 'Ended' : left > 0 ? `${left} spot${left === 1 ? '' : 's'} left` : `Full${waitlist.length ? ` · ${waitlist.length} waiting` : ''}`}</div></div>
         <div class="sess-bar"><i style="width:${s.spots ? Math.min(100, count / s.spots * 100) : 0}%"></i></div>
       </div>
       <div class="sess-details">${details}</div>
@@ -2115,9 +2129,9 @@ function renderSession() {
       <div class="sess-section-head"><h2>Who's in</h2><span>${count} player${count === 1 ? '' : 's'}</span></div>
       <div class="sess-roster">
         ${confirmed.map(p => sessTile(p)).join('')}
-        ${cancelled ? '' : '<div class="sess-player open"><div class="sess-avatar empty">+</div><div class="sess-pname">Open</div><div class="sess-ppi">spot</div></div>'.repeat(openShown)}
+        ${cancelled || ended ? '' : '<div class="sess-player open"><div class="sess-avatar empty">+</div><div class="sess-pname">Open</div><div class="sess-ppi">spot</div></div>'.repeat(openShown)}
       </div>
-      ${!cancelled && left > openShown ? `<p class="sess-fine">…plus ${left - openShown} more open spots.</p>` : ''}
+      ${!cancelled && !ended && left > openShown ? `<p class="sess-fine">…plus ${left - openShown} more open spots.</p>` : ''}
       ${waitlist.length ? `
         <div class="sess-section-head"><h2>Waitlist</h2><span>${waitlist.length} waiting</span></div>
         <div class="sess-roster">${waitlist.map((p, i) => sessTile(p, i + 1)).join('')}</div>` : ''}
