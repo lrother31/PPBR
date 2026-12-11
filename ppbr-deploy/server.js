@@ -1475,7 +1475,8 @@ function sessionView(s, viewerId) {
     organizer: publicPlayer(getPlayer(s.created_by)),
     confirmed,
     waitlist: people('waitlisted'),
-    declined: people('declined'),
+    // No declined list (Larry, Dec 10, 2026): who's out isn't listed
+    // anywhere. A player's own RSVP still rides along as myStatus.
     confirmedCount: confirmed.length,
     spotsLeft: Math.max(0, s.spots - confirmed.length),
     cancelledAt: s.cancelled_at || null,
