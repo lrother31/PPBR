@@ -158,10 +158,8 @@ button, .tile { touch-action: manipulation; }
 }
 .my-name { font-size: 22px; font-weight: 800; }
 /* Crews Reppin (Larry, Dec 11, 2026): up to three regular crews under
-   the Joined date, as chips that wrap instead of squeezing the card. */
-.reppin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
-.reppin-label { font-size: 13px; font-weight: 800; color: var(--muted); }
-.reppin-chip { max-width: 100%; overflow-wrap: anywhere; padding: 4px 11px; border: 2px solid var(--green); border-radius: 999px; background: #f3fbf5; font-size: 13.5px; font-weight: 800; color: var(--green-dark); }
+   the Joined date, as plain small dot-separated text — no bubbles. */
+.reppin { margin-top: 8px; font-size: 12.5px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 .crew-rep { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e3ece5; }
 .crew-rep p { margin: 4px 0 0; }
 .crew-rep input[type="checkbox"] { width: 20px; height: 20px; vertical-align: -4px; accent-color: var(--green); }

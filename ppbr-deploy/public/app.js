@@ -608,9 +608,10 @@ function switchView(name, opts = {}) {
 function renderReppin(el, p) {
   const crews = ((p && p.reppedCrews) || []).slice(0, 3);
   el.classList.toggle('hidden', !crews.length);
-  el.innerHTML = crews.length
-    ? `<span class="reppin-label">Crews Reppin:</span>` +
-      crews.map(c => `<span class="reppin-chip">👥 ${esc(c.name)}</span>`).join('')
+  // Plain small text, dot-separated — no bubbles, not linked (Larry,
+  // Dec 11, 2026). textContent keeps crew names safely unescaped-as-text.
+  el.textContent = crews.length
+    ? `Crews Reppin: ${crews.map(c => c.name).join(' · ')}`
     : '';
 }
 
