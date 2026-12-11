@@ -3119,7 +3119,7 @@ app.get('/join', (req, res) => {
   const url = `${requestOrigin(req)}/join`;
   sendPreviewPage(res, {
     title: 'You’re invited to PPI!',
-    description: 'The rating system built for pickup pickleball. Tap to create your player card.',
+    description: 'The rating system built for everyday pickleball players. Tap to create your player card.',
     url, image: `${url}/invite.png`,
   });
 });
