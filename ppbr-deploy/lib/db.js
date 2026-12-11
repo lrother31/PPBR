@@ -156,7 +156,7 @@ CREATE TABLE IF NOT EXISTS session_signups (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id INTEGER NOT NULL REFERENCES sessions(id),
   player_id  INTEGER NOT NULL REFERENCES players(id),
-  status     TEXT NOT NULL CHECK (status IN ('confirmed', 'waitlisted')),
+  status     TEXT NOT NULL CHECK (status IN ('confirmed', 'waitlisted', 'declined')),
   created_at TEXT NOT NULL,
   UNIQUE (session_id, player_id)
 );
@@ -227,6 +227,34 @@ if (gamesSqlRow && /crew_id\s+INTEGER\s+NOT\s+NULL/i.test(gamesSqlRow.sql || '')
     SELECT id, crew_id, a1, a2, b1, b2, score_a, score_b, submitted_by, status, voided_by, voided_at, created_at FROM games;
   DROP TABLE games;
   ALTER TABLE games_new RENAME TO games;
+  COMMIT;
+  `);
+  db.exec('PRAGMA foreign_keys = ON;');
+}
+
+// --- Migration: session_signups gains a persisted 'declined' RSVP
+// (Larry, Dec 10, 2026: Join / Decline at the top of the sesh invite).
+// SQLite can't widen a CHECK in place, so rebuild when an older DB still
+// has the two-status constraint. Row ids (the sign-up order) are kept. ---
+const signupsSqlRow = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'session_signups'").get();
+if (signupsSqlRow && !/declined/i.test(signupsSqlRow.sql || '')) {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec(`
+  BEGIN IMMEDIATE;
+  CREATE TABLE session_signups_new (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES sessions(id),
+    player_id  INTEGER NOT NULL REFERENCES players(id),
+    status     TEXT NOT NULL CHECK (status IN ('confirmed', 'waitlisted', 'declined')),
+    created_at TEXT NOT NULL,
+    UNIQUE (session_id, player_id)
+  );
+  INSERT INTO session_signups_new (id, session_id, player_id, status, created_at)
+    SELECT id, session_id, player_id, status, created_at FROM session_signups;
+  DROP TABLE session_signups;
+  ALTER TABLE session_signups_new RENAME TO session_signups;
+  CREATE INDEX IF NOT EXISTS idx_session_signups_session ON session_signups (session_id, status, id);
+  CREATE INDEX IF NOT EXISTS idx_session_signups_player ON session_signups (player_id);
   COMMIT;
   `);
   db.exec('PRAGMA foreign_keys = ON;');
