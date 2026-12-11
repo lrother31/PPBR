@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS crew_members (
   player_id INTEGER NOT NULL REFERENCES players(id),
   joined_at TEXT NOT NULL,
   show_awards INTEGER NOT NULL DEFAULT 1,
+  hidden_at TEXT,                         -- over sesh removed from THIS player's page only
   PRIMARY KEY (crew_id, player_id)
 );
 
@@ -158,6 +159,7 @@ CREATE TABLE IF NOT EXISTS session_signups (
   player_id  INTEGER NOT NULL REFERENCES players(id),
   status     TEXT NOT NULL CHECK (status IN ('confirmed', 'waitlisted', 'declined')),
   created_at TEXT NOT NULL,
+  hidden_at  TEXT,                        -- over sesh removed from THIS player's page only
   UNIQUE (session_id, player_id)
 );
 CREATE INDEX IF NOT EXISTS idx_session_signups_session ON session_signups (session_id, status, id);
@@ -258,6 +260,18 @@ if (signupsSqlRow && !/declined/i.test(signupsSqlRow.sql || '')) {
   COMMIT;
   `);
   db.exec('PRAGMA foreign_keys = ON;');
+}
+
+// --- Migration: per-player "Remove from my page" for an over sesh
+// (Larry, Dec 10, 2026). Display only, one player at a time: the sesh,
+// its games, ratings and everybody else's page are untouched. A started
+// or ad hoc sesh hides through its crew membership; a scheduled sesh
+// that never started hides through its sign-up. ---
+if (!db.prepare('PRAGMA table_info(crew_members)').all().some(c => c.name === 'hidden_at')) {
+  db.exec('ALTER TABLE crew_members ADD COLUMN hidden_at TEXT');
+}
+if (!db.prepare('PRAGMA table_info(session_signups)').all().some(c => c.name === 'hidden_at')) {
+  db.exec('ALTER TABLE session_signups ADD COLUMN hidden_at TEXT');
 }
 
 // --- Seed: the one and only crew. Nothing else. ---
