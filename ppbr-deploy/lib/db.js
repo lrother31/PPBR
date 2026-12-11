@@ -302,6 +302,16 @@ if (!sessionCols.includes('show_podium')) {
 if (!sessionCols.includes('rounds_target')) {
   db.exec('ALTER TABLE sessions ADD COLUMN rounds_target INTEGER NOT NULL DEFAULT 6');
 }
+// Quick format seshes (Larry, Dec 11, 2026): the rounds engine hangs
+// off a sessions row, so a format Quick Pickle Sesh carries an internal
+// one (is_quick = 1, started_crew_id set at creation, no sign-ups, its
+// token never shown). Every scheduled surface — Upcoming, Crew-tab
+// session rows, invite links, auto-start — excludes it, and its
+// lifecycle is the ad hoc sesh's, never a scheduled clock. Open Play
+// quick seshes get no row at all, exactly as before.
+if (!sessionCols.includes('is_quick')) {
+  db.exec('ALTER TABLE sessions ADD COLUMN is_quick INTEGER NOT NULL DEFAULT 0');
+}
 
 db.exec(`
 -- Who is actually here for a format sesh. One row per person ever put
