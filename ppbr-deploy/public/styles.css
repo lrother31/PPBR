@@ -17,7 +17,8 @@ body {
   background: linear-gradient(180deg, #0f1a14, #173325);
   color: var(--ink);
   min-height: 100vh;
-  padding-bottom: 92px;
+  /* Clear the fixed tab bar (footer removed Dec 11, 2026). */
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
 }
 .topbar {
   color: #fff; text-align: center;
@@ -35,10 +36,6 @@ body {
 .onboard-badge img { width: 96px; height: 96px; border-radius: 50%; }
 .card-seal { text-align: right; margin-top: 12px; }
 .card-seal img { width: 43px; height: 43px; border-radius: 50%; }
-.app-footer { text-align: center; padding: 26px 12px 30px; }
-.app-footer img { width: 56px; height: 56px; border-radius: 50%; }
-.app-footer-name { margin-top: 8px; font-weight: 800; letter-spacing: .08em; color: #e8f2ec; }
-.app-footer-tag { margin-top: 3px; font-size: 12.5px; color: #9db8a8; }
 main { max-width: 560px; margin: 0 auto; padding: 10px 12px; }
 .view.hidden, .hidden { display: none !important; }
 
