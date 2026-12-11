@@ -18,7 +18,7 @@ body {
   color: var(--ink);
   min-height: 100vh;
   /* Clear the fixed tab bar (footer removed Dec 11, 2026). */
-  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
 }
 .topbar {
   color: #fff; text-align: center;
@@ -264,17 +264,30 @@ button, .tile { touch-action: manipulation; }
 .activity-row { padding: 8px 2px; border-top: 1px solid #eef2ef; font-size: 14px; }
 .activity-row:first-child { border-top: none; }
 
-/* Tab bar */
+/* Tab bar (Larry, Dec 11, 2026): Card, Sesh, one big raised Log game
+   button in the middle, Crew, Players. Five across still fits a 360px
+   phone; the raised circle overlaps only the bar's own top edge. */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-  display: flex; background: #fff; border-top: 1px solid #dde6df;
-  padding-bottom: env(safe-area-inset-bottom);
+  display: flex; align-items: flex-end; background: #fff; border-top: 1px solid #dde6df;
+  padding: 0 2px env(safe-area-inset-bottom);
 }
 .tab {
-  flex: 1; border: none; background: none; font-size: 22px; padding: 8px 0 10px; cursor: pointer; color: var(--muted);
+  flex: 1 1 0; min-width: 0; border: none; background: none; font-size: 21px;
+  padding: 7px 0 8px; cursor: pointer; color: var(--muted); font-family: inherit;
 }
-.tab span { display: block; font-size: 11.5px; font-weight: 700; }
+.tab > span:last-child { display: block; font-size: 11px; font-weight: 700; line-height: 1.15; white-space: nowrap; }
+.tab-icon { display: flex; height: 27px; align-items: center; justify-content: center; }
+.card-icon { width: 27px; height: 22px; }
 .tab.active { color: var(--green-dark); }
+.tab-log { padding-top: 0; }
+.log-big {
+  display: flex; width: 56px; height: 56px; margin: -22px auto 1px; border-radius: 50%;
+  align-items: center; justify-content: center; background: var(--green); color: #fff;
+  font-size: 32px; font-weight: 800; line-height: 1; border: 4px solid #fff;
+  box-shadow: 0 4px 14px rgba(20, 90, 50, .35);
+}
+.tab-log.active .log-big { background: var(--green-dark); }
 
 /* Join banner */
 .join-banner {
@@ -378,9 +391,6 @@ button, .tile { touch-action: manipulation; }
 .rating-guide-row:active { transform: scale(.99); background: #e7f3ea; }
 
 /* Scheduled session sign-up (Larry's approved mockups, Dec 10, 2026) */
-.plan-teaser { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.plan-teaser > div { min-width: 0; }
-.plan-teaser .btn { flex: none; }
 .plan-time-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .plan-time-row label { min-width: 0; }
 /* iPhone Safari's native date/time/select controls carry their own
@@ -409,18 +419,33 @@ button, .tile { touch-action: manipulation; }
   background-repeat: no-repeat; background-position: right 13px center;
 }
 #view-plan input:focus, #view-plan select:focus, #view-plan textarea:focus { outline: none; border-color: var(--green); }
+/* Upcoming seshes, like a calendar (Larry, Dec 11, 2026): a date block
+   on the left, then time, title and the details that matter courtside. */
+.upcoming-card h2 { margin-bottom: 10px; }
+.upcoming-empty { margin: 0; color: var(--muted); font-size: 14px; }
 .upcoming-row {
-  display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%;
-  text-align: left; background: #f2f7f3; border: 2px solid #d8e2da; border-radius: 12px;
-  padding: 11px 12px; margin: 0 0 8px; cursor: pointer; font: inherit; color: var(--ink);
+  display: flex; gap: 12px; align-items: stretch; width: 100%;
+  text-align: left; background: #f2f7f3; border: 2px solid #d8e2da; border-radius: 14px;
+  padding: 10px 12px 10px 10px; margin: 0 0 8px; cursor: pointer; font: inherit; color: var(--ink);
 }
 .upcoming-row:last-child { margin-bottom: 0; }
-.upcoming-row > span:first-child { min-width: 0; }
-.upcoming-title { font-weight: 800; overflow-wrap: anywhere; }
-.upcoming-when { font-size: 13.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
-.upcoming-side { flex: none; text-align: right; }
-.upcoming-count { font-weight: 800; color: var(--green-dark); }
-.upcoming-status { font-size: 11.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-top: 2px; }
+.upcoming-row.live { border-color: var(--green); background: #eefaf2; }
+.cal-date {
+  flex: none; width: 54px; border-radius: 10px; background: #fff; border: 1px solid #d8e2da;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6px 0;
+}
+.cal-dow { font-size: 10.5px; font-weight: 850; letter-spacing: .8px; text-transform: uppercase; color: var(--green-dark); }
+.cal-day { font-size: 24px; font-weight: 850; line-height: 1.05; }
+.cal-mon { font-size: 10.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+.upcoming-main { flex: 1; min-width: 0; }
+.upcoming-top { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+.upcoming-time { font-weight: 850; color: var(--green-dark); font-size: 13.5px; }
+.live-badge { background: var(--green); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 10.5px; font-weight: 850; letter-spacing: .7px; }
+.upcoming-title { display: block; font-weight: 800; font-size: 16.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.upcoming-meta { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+.upcoming-side { flex: none; text-align: right; align-self: center; }
+.upcoming-count { font-weight: 800; color: var(--green-dark); white-space: nowrap; }
+.upcoming-status { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-top: 2px; }
 .sess-card { padding: 19px 18px 18px; }
 .sess-eyebrow { font-size: 11.5px; font-weight: 800; letter-spacing: 1.6px; text-transform: uppercase; color: var(--green-dark); }
 .sess-title { font-size: 29px; line-height: 1.08; letter-spacing: -.4px; margin: 5px 0 8px; font-weight: 800; overflow-wrap: anywhere; }

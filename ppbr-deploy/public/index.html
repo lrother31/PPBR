@@ -142,17 +142,9 @@
       </div>
     </div>
 
-    <div class="card hidden" id="upcoming-card">
-      <h2>📌 Upcoming</h2>
+    <div class="card upcoming-card" id="upcoming-card">
+      <h2>📅 Upcoming seshes</h2>
       <div id="upcoming-list"></div>
-    </div>
-
-    <div class="card plan-teaser">
-      <div>
-        <h2 style="margin-bottom:2px">⚡ Create a sesh</h2>
-        <p class="muted small" style="margin:0">Start one now or plan it for later — open play or a game format.</p>
-      </div>
-      <button id="btn-plan-sesh" class="btn primary" type="button">Create a sesh</button>
     </div>
 
     <div class="card">
@@ -616,7 +608,7 @@
        games. One flow wherever it starts: part of a crew? when? then
        the name, game type and the rest below. -->
   <section id="view-plan" class="view hidden">
-    <button id="btn-plan-back" class="btn" type="button">← Back to Home</button>
+    <button id="btn-plan-back" class="btn" type="button">← Back to my card</button>
     <div class="card" style="margin-top:10px">
       <h1>⚡ Create a sesh</h1>
       <p class="muted">Start one now or plan it for later. You're in automatically as the organizer.</p>
@@ -743,10 +735,11 @@
 </main>
 
 <nav id="tabbar" class="tabbar hidden">
-  <button data-view="home" class="tab active">🏠<span>Home</span></button>
-  <button data-view="log" class="tab">➕<span>Log game</span></button>
-  <button data-view="crew" class="tab">👥<span>Crew</span></button>
-  <button data-view="players" class="tab">👤<span>Players</span></button>
+  <button data-view="home" class="tab active" aria-label="Player card"><span class="tab-icon"><svg class="card-icon" viewBox="0 0 28 22" aria-hidden="true"><rect x="1.5" y="1.5" width="25" height="19" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="8.5" r="3" fill="currentColor"/><path d="M4.5 18c.8-2.8 2.5-4.2 4.5-4.2S12.7 15.2 13.5 18Z" fill="currentColor"/><path d="M17 7h6M17 11h6M17 15h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span>Card</span></button>
+  <button data-view="plan" class="tab" id="tab-sesh"><span class="tab-icon">⚡</span><span>Sesh</span></button>
+  <button data-view="log" class="tab tab-log" id="tab-log"><span class="log-big" aria-hidden="true">＋</span><span>Log game</span></button>
+  <button data-view="crew" class="tab"><span class="tab-icon">👥</span><span>Crew</span></button>
+  <button data-view="players" class="tab"><span class="tab-icon">👤</span><span>Players</span></button>
 </nav>
 
 <!-- ======================= PHOTO EDITOR ======================= -->

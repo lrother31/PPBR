@@ -18,7 +18,8 @@ let picks = { partner: null, opps: [] };
    or a quick game first). {type:'crew'} logs into the current crew with the
    roster-tile flow; {type:'quick'} is a crew-less one-off game where the
    partner and opponents are found by searching the whole player directory.
-   The picker lives INSIDE this existing Log view — no new tab or button. */
+   The picker lives inside the Log view; the big Log game button jumps
+   straight into a live sesh instead when there is one (Dec 11, 2026). */
 let logContext = null;
 let qPicks = { partner: null, opps: [] };
 let qPartnerResults = [];
@@ -31,7 +32,9 @@ let generalSignup = false;
 let playerBackView = 'crew';
 let dupPlayer = null;     // existing card offered by the duplicate-phone popup
 let pendingDuplicateGame = null; // exact score payload awaiting duplicate confirmation
-let mySessions = [];          // scheduled sessions I'm in / waitlisted for (Home "Upcoming")
+let mySessions = [];          // scheduled sessions I'm in / waitlisted for / invited to (card calendar)
+let myCurrentSeshes = [];     // live seshes I'm in right now, most recent first (server lifecycle)
+let liveSeshPicker = null;    // >1 live sesh: the big Log button asks which court, once
 let mySeshSessions = [];      // pending/recently-over scheduled seshes not represented by a started crew
 let currentSession = null;    // session currently open in the session view
 let sessionPollTimer = null;  // 10s live-spots poll, only while the session view is open
@@ -411,7 +414,7 @@ async function init() {
   if (store.meId) {
     try {
       const data = await api(`/api/players/${store.meId}`);
-      me = data.player; myCrews = data.crews;
+      me = data.player; myCrews = data.crews; myCurrentSeshes = data.currentSeshes || [];
     } catch { store.meId = null; }
   }
   if (me) {
@@ -491,7 +494,7 @@ async function showApp(opts = {}) {
 async function refreshAll() {
   if (!me) return;
   const data = await api(`/api/players/${me.id}`);
-  me = data.player; myCrews = data.crews; mySeshSessions = data.seshSessions || [];
+  me = data.player; myCrews = data.crews; myCurrentSeshes = data.currentSeshes || []; mySeshSessions = data.seshSessions || [];
   const crew = currentCrew();
   if (crew) {
     crewDetail = await api(`/api/crews/${crew.id}?playerId=${me.id}`);
@@ -502,7 +505,7 @@ async function refreshAll() {
   myGames = g.games;
   const h = await api(`/api/players/${me.id}/history`);
   myHistory = h.history;
-  await loadMySessions(); // tolerates failure — Upcoming just stays hidden
+  await loadMySessions(); // tolerates failure — calendar just stays as it was
   renderHome(); renderLog(); renderCrew();
   loadAnnouncement();
 }
@@ -517,7 +520,7 @@ async function refreshMyCrews() {
   if (!me) return;
   try {
     const data = await api(`/api/players/${me.id}`);
-    me = data.player; myCrews = data.crews; mySeshSessions = data.seshSessions || [];
+    me = data.player; myCrews = data.crews; myCurrentSeshes = data.currentSeshes || []; mySeshSessions = data.seshSessions || [];
     if (!logContext) renderLog();
     renderMyCrews();
     renderCrewScreen();
@@ -899,6 +902,23 @@ function renderLog() {
     pickCard.classList.add('hidden');
     scoreCard.classList.add('hidden');
     const list = $('log-picker-list');
+    if (liveSeshPicker && liveSeshPicker.length > 1) {
+      list.innerHTML = '<p class="muted"><strong>You\'re in more than one live sesh.</strong> Which one are you logging?</p>' +
+        liveSeshPicker.map(c => `
+        <button class="crew-row" data-live-sesh-id="${c.id}">
+          <span class="crew-row-name">⚡ ${esc(c.name)}</span>
+          <span class="muted small">${esc([c.sourceCrewName || '', c.formatLabel || 'Open Play', '● LIVE'].filter(Boolean).join(' · '))}</span>
+        </button>`).join('') +
+        '<button class="btn" id="log-live-other" type="button">Log somewhere else</button>';
+      list.querySelectorAll('[data-live-sesh-id]').forEach(b =>
+        b.addEventListener('click', () => {
+          const live = liveSeshPicker.find(c => c.id === Number(b.dataset.liveSeshId));
+          liveSeshPicker = null;
+          if (live) goToLiveSesh(live);
+        }));
+      $('log-live-other').addEventListener('click', () => { liveSeshPicker = null; renderLog(); });
+      return;
+    }
     // Only live seshes can take a game (Larry, Dec 10, 2026): over,
     // removed-from-my-page and expired seshes are out (the server also
     // excludes removed/expired and locks over seshes). Seshes first.
@@ -2490,8 +2510,9 @@ async function shareUrlOnly(url) {
    this client check covers time passing while the app sits open.
    endsAt is UTC, so the comparison is timezone-proof. */
 function isUpcomingSession(s) {
-  return !!s && !s.cancelledAt && !s.startedEndedAt && s.myStatus !== 'declined' &&
-    new Date(s.endsAt).getTime() > Date.now();
+  if (!s || s.cancelledAt || s.startedEndedAt || s.myStatus === 'declined' || s.isOver) return false;
+  if (s.seshStatus === 'live') return true; // incl. format rounds running past the scheduled end
+  return new Date(s.endsAt).getTime() > Date.now();
 }
 
 async function loadMySessions() {
@@ -2583,23 +2604,44 @@ function sessWaitlistPos(s) {
   return i < 0 ? 0 : i + 1;
 }
 
-/* ---- Home: Upcoming (only when there is something upcoming) ---- */
+/* ---- Under the player card: upcoming seshes like a calendar
+   (Larry, Dec 11, 2026). Date block, time, title, crew, format,
+   location, spots and your status; soonest first; a live sesh says
+   so. Scope is the server's /sessions scope only -- in, waitlisted,
+   hosting, or invited through your crew -- never anybody else's. ---- */
+function fmtSessionTimeRange(s) {
+  const tz = sessTz(s);
+  const ta = sessTimeParts(new Date(s.startsAt), tz), tb = sessTimeParts(new Date(s.endsAt), tz);
+  return ta.period === tb.period ? `${ta.time}–${tb.time} ${tb.period}` : `${ta.time} ${ta.period}–${tb.time} ${tb.period}`;
+}
 function renderUpcoming() {
   const card = $('upcoming-card');
   if (!card) return;
-  mySessions = mySessions.filter(isUpcomingSession);
-  card.classList.toggle('hidden', !mySessions.length); // nothing upcoming = no card at all
-  if (!mySessions.length) { $('upcoming-list').innerHTML = ''; return; }
+  mySessions = mySessions.filter(isUpcomingSession)
+    .sort((x, y) => String(x.startsAt).localeCompare(String(y.startsAt)) || x.id - y.id);
+  card.classList.remove('hidden');
+  if (!mySessions.length) {
+    $('upcoming-list').innerHTML = '<p class="upcoming-empty">No upcoming seshes — tap ⚡ Sesh below to start one.</p>';
+    return;
+  }
   $('upcoming-list').innerHTML = mySessions.map(s => {
+    const tz = sessTz(s), start = new Date(s.startsAt);
+    const live = s.seshStatus === 'live';
     const count = s.confirmedCount !== null && s.confirmedCount !== undefined ? s.confirmedCount : (s.confirmed || []).length;
-    const status = s.startedCrewId ? 'Started'
-      : s.isOrganizer ? 'Organizer'
+    const status = s.isOrganizer ? 'Hosting'
       : s.myStatus === 'waitlisted' ? `Waitlist${sessWaitlistPos(s) ? ` #${sessWaitlistPos(s)}` : ''}`
-      : "You're in";
-    return `<button class="upcoming-row" type="button" data-sesh-token="${esc(s.token)}">
-      <span><span class="upcoming-title">${esc(sessTitle(s))}</span>
-      <span class="upcoming-when" style="display:block">${esc(fmtSessionWhen(s))}${s.location ? ` · ${esc(s.location)}` : ''}</span></span>
-      <span class="upcoming-side"><span class="upcoming-count">${count} of ${s.spots}</span>
+      : s.myStatus === 'confirmed' ? "You're in"
+      : 'Invited';
+    const meta = [s.crew && s.crew.name ? `👥 ${s.crew.name}` : '', s.formatLabel || '', s.location || '']
+      .filter(Boolean).join(' · ');
+    return `<button class="upcoming-row${live ? ' live' : ''}" type="button" data-sesh-token="${esc(s.token)}">
+      <span class="cal-date"><span class="cal-dow">${esc(tzPart(start, tz, { weekday: 'short' }, 'weekday'))}</span>
+      <span class="cal-day">${esc(tzPart(start, tz, { day: 'numeric' }, 'day'))}</span>
+      <span class="cal-mon">${esc(tzPart(start, tz, { month: 'short' }, 'month'))}</span></span>
+      <span class="upcoming-main"><span class="upcoming-top"><span class="upcoming-time">${esc(fmtSessionTimeRange(s))}</span>${live ? '<span class="live-badge">● LIVE</span>' : ''}</span>
+      <span class="upcoming-title">${esc(sessTitle(s))}</span>
+      ${meta ? `<span class="upcoming-meta">${esc(meta)}</span>` : ''}</span>
+      <span class="upcoming-side"><span class="upcoming-count">${count}/${s.spots}</span>
       <span class="upcoming-status" style="display:block">${esc(status)}</span></span></button>`;
   }).join('');
   $('upcoming-list').querySelectorAll('[data-sesh-token]').forEach(b =>
@@ -2680,7 +2722,7 @@ function openCreateSesh(fromView = 'home', crewId = null) {
   seshBackCrewId = crewId;
   const crew = crewId ? myCrews.find(c => c.id === crewId) : null;
   $('btn-plan-back').textContent = crew ? `← Back to ${crew.name}`
-    : fromView === 'crew' ? '← Back to my crews' : '← Back to Home';
+    : fromView === 'crew' ? '← Back to my crews' : '← Back to my card';
   resetCreateSeshForm(crewId); // fresh every time, crew prefilled when asked
   switchView('plan');
 }
@@ -2844,7 +2886,7 @@ async function openSession(token, fromView = 'home') {
       <div class="sess-eyebrow">Sesh invite</div>
       <div class="sess-title smaller">Couldn't find that sesh</div>
       <p class="muted">${esc(e.message || 'The link may be old or mistyped.')}</p>
-      <button class="btn primary sess-btn" type="button" id="sess-error-home">${me ? 'Back to Home' : 'Go to PPI'}</button></div>`;
+      <button class="btn primary sess-btn" type="button" id="sess-error-home">${me ? 'Back to my card' : 'Go to PPI'}</button></div>`;
     switchView('session');
     $('sess-error-home').addEventListener('click', () => { if (me) switchView('home'); else showOnboarding(); });
     return false;
@@ -2981,11 +3023,11 @@ function renderSession() {
       <a class="btn ${isSessionGameDay(s) ? 'secondary' : 'primary'} sess-btn" href="/api/sessions/${encodeURIComponent(s.token)}/calendar">Add to calendar</a>
       <button class="btn secondary sess-btn" type="button" data-sess="share">Share invite</button>
       ${s.isOrganizer ? '<div class="sess-linkrow"><button type="button" data-sess="copy">Copy link</button></div>' : ''}
-      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>
+      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> under your player card, so it's there when you open PPI.</span></div>
       ${s.isOrganizer ? '<button class="sess-cant" type="button" data-sess="cancel">Cancel sesh</button>' : ''}`;
   } else if (!cancelled && s.myStatus === 'waitlisted') {
     actions = `${shareLinks}
-      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> on your Home screen, so it's there when you open PPI.</span></div>`;
+      <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> under your player card, so it's there when you open PPI.</span></div>`;
   } else if (!cancelled) {
     actions = shareLinks; // the RSVP lives at the top — no duplicate join button
   }
@@ -3101,7 +3143,7 @@ async function sessionAction(action) {
     }
     renderSession();
     if (action === 'join') toast(currentSession.myStatus === 'waitlisted' ? "You're on the waitlist." : "You're in!");
-    if (action === 'decline') toast("You're out — it's off your Home screen.");
+    if (action === 'decline') toast("You're out — it's off your card.");
     if (action === 'cancel') toast('Sesh cancelled.');
   } catch (e) {
     sessionBusy = false;
@@ -3210,13 +3252,41 @@ async function peSave() {
   } catch (e) { toast(e.message); }
 }
 
+/* The big Log game button (Larry, Dec 11, 2026): "if a player is in a
+   sesh at that time that quick log score button should take them
+   directly to the sesh they are currently in." Fresh state first (a
+   sesh may have gone live by itself), then: format sesh -> its own
+   page, where the assigned courts and score entry live; open-play
+   sesh -> straight into logging a game in it; no live sesh -> the
+   normal picker. Several live at once (a sesh an hour out can already
+   be live) -> one small which-court picker, most recent first. */
+async function goToLiveSesh(live) {
+  if (live.gameFormat && live.gameFormat !== 'open_play') {
+    if (await openCrewDetail(live.id)) { switchView('crew', { keepCrewScreen: true }); return; }
+    switchView('log'); return;
+  }
+  switchView('log');
+  await pickLogCrew(live.id);
+}
+async function openLogGame() {
+  await refreshMyCrews();
+  const live = myCurrentSeshes || [];
+  liveSeshPicker = null;
+  if (!live.length) { switchView('log'); return; }
+  if (live.length > 1) { liveSeshPicker = live; switchView('log'); renderLog(); return; }
+  await goToLiveSesh(live[0]);
+}
+
 /* ================= EVENTS ================= */
 
 function wireEvents() {
-  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    if (t.id === 'tab-sesh') return openCreateSesh('home');
+    if (t.id === 'tab-log') return openLogGame();
+    switchView(t.dataset.view);
+  }));
 
   // Create a sesh — one flow, wherever it starts
-  $('btn-plan-sesh').addEventListener('click', () => openCreateSesh('home'));
   $('btn-plan-back').addEventListener('click', backFromCreateSesh);
   $('btn-create-session').addEventListener('click', submitCreateSesh);
   document.querySelectorAll('input[name="sesh-in-crew"], input[name="sesh-when"], input[name="plan-game-format"]')
