@@ -167,9 +167,11 @@ function renderInvitePng({ title, when, location, host, cancelled }) {
 function renderJoinInvitePng() {
   return renderCardPng({
     headline: ['You’re invited', 'to PPI!'],
+    // Cleaner invite (Larry, Dec 11, 2026): no disclaimer on the card;
+    // that clarity stays inside the app.
     title: 'The rating system built',
-    line1: 'for pickup pickleball',
-    line2: 'Games logged here don’t affect any other rating',
+    line1: 'for everyday pickleball players.',
+    line2: '',
     pillText: 'Tap to create your player card',
   });
 }
@@ -180,7 +182,7 @@ function renderCrewInvitePng({ name, kind, ended }) {
     headline: ['You’re invited', sesh ? 'to the sesh!' : 'to the crew!'],
     title: name || (sesh ? 'Quick Pickle Sesh' : 'PPI crew'),
     line1: 'on PPI',
-    line2: 'The rating system built for pickup pickleball',
+    line2: 'The rating system built for everyday pickleball players.',
     pillText: ended ? 'This sesh has ended' : sesh ? 'Tap to join the sesh' : 'Tap to join the crew',
     pillGrey: !!ended,
   });
