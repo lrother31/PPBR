@@ -274,6 +274,77 @@ if (!db.prepare('PRAGMA table_info(session_signups)').all().some(c => c.name ===
   db.exec('ALTER TABLE session_signups ADD COLUMN hidden_at TEXT');
 }
 
+// --- Migration: sesh game formats (Larry, Dec 11, 2026). A scheduled
+// sesh picks Open Play (today's behaviour, and the default for every
+// existing row), Round Robin, Popcorn, or King of the Court, plus how
+// many courts it has, a soft rounds target, and whether the finished
+// sesh shows a 1st/2nd/3rd podium. Format games always count toward
+// PPI — there is deliberately no column for turning that off — and
+// matchups never use PPI, so there is no matchup-setting column either.
+//
+// The rounds themselves hang off the SESSION (the sesh crew it starts
+// is found through sessions.started_crew_id): who actually showed up,
+// each round, its assigned courts, and who sat out. A match's score is
+// an ordinary games row once entered, so ratings, history, awards and
+// the 24-hour veto all work exactly like a hand-logged game; game_id
+// is NULL until then, and UNIQUE so one court can never be scored as
+// two games. ---
+const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map(c => c.name);
+if (!sessionCols.includes('game_format')) {
+  db.exec("ALTER TABLE sessions ADD COLUMN game_format TEXT NOT NULL DEFAULT 'open_play'");
+}
+if (!sessionCols.includes('court_count')) {
+  db.exec('ALTER TABLE sessions ADD COLUMN court_count INTEGER NOT NULL DEFAULT 2');
+}
+if (!sessionCols.includes('show_podium')) {
+  db.exec('ALTER TABLE sessions ADD COLUMN show_podium INTEGER NOT NULL DEFAULT 1');
+}
+if (!sessionCols.includes('rounds_target')) {
+  db.exec('ALTER TABLE sessions ADD COLUMN rounds_target INTEGER NOT NULL DEFAULT 6');
+}
+
+db.exec(`
+-- Who is actually here for a format sesh. One row per person ever put
+-- on the roster (confirmed players who showed, plus walk-ups and late
+-- arrivals); active = 0 marks somebody the organizer took out between
+-- rounds, whose played games and standings stay.
+CREATE TABLE IF NOT EXISTS format_attendees (
+  session_id INTEGER NOT NULL REFERENCES sessions(id),
+  player_id  INTEGER NOT NULL REFERENCES players(id),
+  active     INTEGER NOT NULL DEFAULT 1,
+  added_at   TEXT NOT NULL,
+  PRIMARY KEY (session_id, player_id)
+);
+
+CREATE TABLE IF NOT EXISTS format_rounds (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES sessions(id),
+  round_no   INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (session_id, round_no)
+);
+
+CREATE TABLE IF NOT EXISTS format_matches (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  round_id INTEGER NOT NULL REFERENCES format_rounds(id),
+  court_no INTEGER NOT NULL,
+  a1 INTEGER NOT NULL REFERENCES players(id),
+  a2 INTEGER NOT NULL REFERENCES players(id),
+  b1 INTEGER NOT NULL REFERENCES players(id),
+  b2 INTEGER NOT NULL REFERENCES players(id),
+  game_id  INTEGER UNIQUE REFERENCES games(id),
+  UNIQUE (round_id, court_no)
+);
+
+CREATE TABLE IF NOT EXISTS format_sitouts (
+  round_id  INTEGER NOT NULL REFERENCES format_rounds(id),
+  player_id INTEGER NOT NULL REFERENCES players(id),
+  PRIMARY KEY (round_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS idx_format_rounds_session ON format_rounds (session_id, round_no);
+CREATE INDEX IF NOT EXISTS idx_format_matches_round ON format_matches (round_id, court_no);
+`);
+
 // --- Seed: the one and only crew. Nothing else. ---
 const nowIso = () => new Date().toISOString();
 const seedCrew = db.prepare('SELECT id FROM crews WHERE join_code = ?').get('OCOTILLO-PPBR');
