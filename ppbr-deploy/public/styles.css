@@ -472,4 +472,3 @@ button, .tile { touch-action: manipulation; }
 .sess-rsvp-btn.decline { background: var(--red); border: 2px solid var(--red); color: #fff; box-shadow: 0 4px 12px rgba(214,69,69,.22); }
 .sess-rsvp-btn.decline.selected { background: #a92f2f; border-color: #a92f2f; color: #fff; box-shadow: inset 0 0 0 2px rgba(255,255,255,.45); }
 .sess-rsvp-btn:disabled { opacity: 1; cursor: default; }
-.sess-declined { margin: 0; font-size: 13.5px; font-weight: 650; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
