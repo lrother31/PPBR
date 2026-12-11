@@ -350,7 +350,9 @@ function ninjaSvg(belt, size) {
 }
 function beltBadgeHtml(p) {
   const b = beltFor(p.gamesPlayed);
-  return `${ninjaSvg(b, 58)}<div class="belt-name">${b.name.toUpperCase()}</div><div class="belt-games">${p.gamesPlayed} game${p.gamesPlayed === 1 ? '' : 's'} logged</div>`;
+  // No games count under the ninja (Larry, Dec 11, 2026): the W–L line
+  // on the card already shows games played.
+  return `${ninjaSvg(b, 58)}<div class="belt-name">${b.name.toUpperCase()}</div>`;
 }
 function beltMiniHtml(p) {
   const b = beltFor(p.gamesPlayed);
