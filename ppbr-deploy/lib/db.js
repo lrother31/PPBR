@@ -313,6 +313,30 @@ if (!sessionCols.includes('is_quick')) {
   db.exec('ALTER TABLE sessions ADD COLUMN is_quick INTEGER NOT NULL DEFAULT 0');
 }
 
+// --- Migration: unified sesh creation (Larry, Dec 11, 2026). Crews are
+// curated friend groups and a sesh is organized games, so one Create a
+// sesh flow asks whether the sesh is part of a crew, then Start now or
+// Plan for later. crews.source_crew_id remembers that regular crew on
+// the sesh itself (NULL for a crew, a crew-less sesh, and every sesh
+// made before this) — the sesh roster is still only who actually joins,
+// the link just labels the sesh and preloads the crew on who's-here.
+// sessions.show_awards holds a planned sesh's awards choice until it
+// starts and the choice moves onto the sesh crew; existing rows default
+// ON, exactly how they behaved. Seshes a crew session already started
+// are backfilled from sessions.crew_id, so they label themselves too. ---
+if (!crewCols.includes('source_crew_id')) {
+  db.exec('ALTER TABLE crews ADD COLUMN source_crew_id INTEGER REFERENCES crews(id)');
+  db.exec(`
+    UPDATE crews SET source_crew_id = (
+      SELECT s.crew_id FROM sessions s
+      WHERE s.started_crew_id = crews.id AND s.crew_id IS NOT NULL
+      ORDER BY s.id ASC LIMIT 1)
+    WHERE kind = 'sesh'`);
+}
+if (!sessionCols.includes('show_awards')) {
+  db.exec('ALTER TABLE sessions ADD COLUMN show_awards INTEGER NOT NULL DEFAULT 1');
+}
+
 db.exec(`
 -- Who is actually here for a format sesh. One row per person ever put
 -- on the roster (confirmed players who showed, plus walk-ups and late
