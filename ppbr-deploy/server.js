@@ -202,6 +202,7 @@ function validDupr(v) {
 /* ---------------- bootstrap / crews ---------------- */
 
 app.get('/api/bootstrap', (req, res) => {
+  autoStartDueSessions();
   const crews = db.prepare(`
     SELECT c.id, c.name, c.join_code AS joinCode, c.show_awards AS showAwards,
            (SELECT COUNT(*) FROM crew_members m WHERE m.crew_id = c.id) AS memberCount
@@ -353,6 +354,7 @@ app.get('/api/players/search', (req, res) => {
 });
 
 app.get('/api/players/:id', (req, res) => {
+  autoStartDueSessions(); // crews + Log game picker are never behind the clock
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   res.json({ player: publicPlayer(p), crews: playerCrews(p.id) });
@@ -907,6 +909,7 @@ app.post('/api/crews/join', (req, res) => {
 });
 
 app.get('/api/crews/:id', (req, res) => {
+  autoStartDueSessions();
   const crew = db.prepare('SELECT * FROM crews WHERE id = ?').get(Number(req.params.id));
   if (!crew) return bad(res, 404, 'Crew not found.');
   // Optional viewer context for that member's own display preference. A
@@ -1419,15 +1422,19 @@ app.get('/api/players/:id/history', (req, res) => {
  * fill, later sign-ups waitlist in sign-up order, and a confirmed player
  * dropping out promotes the earliest waitlisted player in the same
  * transaction, so the spot count is never wrong and the last spot can
- * never be taken twice. On game day the creator or any confirmed player
- * converts the session into a Quick Pickle Sesh (once — starting again
- * returns the same sesh) carrying the confirmed players, and games log
- * there as usual. Phone numbers never appear in any session response:
+ * never be taken twice. One hour before it begins the session converts
+ * ITSELF into a Quick Pickle Sesh (Larry, Dec 10, 2026 — a 5 AM sesh
+ * goes live at 4 AM, filled or not), once, carrying the confirmed
+ * players; on game day the creator or any confirmed player can still
+ * start it earlier by hand. Games log there as usual. Phone numbers
+ * never appear in any session response:
  * people go through publicPlayer, like everywhere else. */
 
 const SESSION_START_GRACE_MS = 15 * 60 * 1000;  // clock skew / "starting now"
 const SESSION_MAX_MS = 24 * 60 * 60 * 1000;
-const SESSION_START_LATE_MS = 12 * 60 * 60 * 1000; // start allowed up to 12h after the end
+const SESSION_START_LATE_MS = 12 * 60 * 60 * 1000; // manual start allowed up to 12h after the end
+const SESSION_AUTO_START_LEAD_MS = 60 * 60 * 1000; // goes live 1h before it begins
+const SESSION_AUTO_START_SWEEP_MS = 30 * 1000;
 
 const sessionByToken = (token) =>
   db.prepare('SELECT * FROM sessions WHERE token = ?').get(String(token || ''));
@@ -1496,6 +1503,107 @@ function addConfirmedToStartedSesh(s, playerId) {
   if (!crew || crew.ended_at) return;
   db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
     .run(crew.id, playerId, nowIso());
+}
+
+/* The mirror image: somebody who says "I'm out" (or leaves) after the
+   sesh went live comes OFF the live roster too — unless a game in that
+   sesh already involves them. Games and rating history are the record
+   and are never deleted or orphaned to tidy a roster, so a player with
+   a game logged (counted or voided) stays a member; an ended sesh is
+   likewise left exactly as it finished. */
+function removeFromStartedSeshIfNoGames(s, playerId) {
+  if (!s.started_crew_id) return;
+  const crew = db.prepare('SELECT id, ended_at FROM crews WHERE id = ?').get(s.started_crew_id);
+  if (!crew || crew.ended_at) return;
+  const played = db.prepare(
+    'SELECT 1 FROM games WHERE crew_id = ? AND (a1 = ? OR a2 = ? OR b1 = ? OR b2 = ?) LIMIT 1'
+  ).get(crew.id, playerId, playerId, playerId, playerId);
+  if (played) return;
+  db.prepare('DELETE FROM crew_members WHERE crew_id = ? AND player_id = ?').run(crew.id, playerId);
+}
+
+/* Convert a scheduled session into its Quick Pickle Sesh, carrying the
+   confirmed players (never the waitlist or the outs). Shared by the
+   manual Start button and the one-hour auto-start so the two can never
+   disagree or make two seshes. Callers run this inside a transaction
+   and have already checked there is no live started crew (a dangling
+   started_crew_id from a deleted sesh is simply overwritten). The sesh
+   belongs to the session's creator, so only they can end or delete it,
+   exactly like a sesh they made by hand. Returns the crew id, or null
+   if no join code could be minted. */
+function convertSessionToSesh(s, actor) {
+  const name = s.title.slice(0, 48).trim() || 'Quick Pickle Sesh';
+  const code = uniqueCrewJoinCode(name);
+  if (!code) return null;
+  const ts = nowIso();
+  const info = db.prepare(
+    "INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards) VALUES (?, ?, ?, ?, 'sesh', 1)"
+  ).run(name, code, ts, s.created_by);
+  const crewId = Number(info.lastInsertRowid);
+  const confirmed = db.prepare(
+    "SELECT player_id FROM session_signups WHERE session_id = ? AND status = 'confirmed' ORDER BY id ASC"
+  ).all(s.id);
+  const add = db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)');
+  for (const row of confirmed) add.run(crewId, row.player_id, ts);
+  // The organizer is always confirmed (they cannot drop out), and a
+  // manual caller is guaranteed a roster spot either way.
+  add.run(crewId, s.created_by, ts);
+  if (actor) add.run(crewId, actor.id, ts);
+  db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(crewId, actor ? actor.id : null, 'join',
+      actor ? `${actor.name} started this Quick Pickle Sesh`
+        : 'This Quick Pickle Sesh went live one hour before the sesh', ts);
+  db.prepare('UPDATE sessions SET started_crew_id = ? WHERE id = ?').run(crewId, s.id);
+  return crewId;
+}
+
+/* Auto-start (Larry, Dec 10, 2026): at starts_at minus one hour a
+   scheduled sesh goes live by itself — 4 of 8 still plays — so it is
+   sitting in everyone's crews and Log game picker with nobody tapping
+   Start. No external cron: a 30-second interval (plus one sweep at
+   boot) and a lazy sweep on the reads that show crews, Upcoming or a
+   sesh, so a phone opening the app is never behind the clock. Each
+   sesh converts in its own IMMEDIATE transaction, re-checked inside
+   it, so the interval, a lazy read and a manual tap can never make
+   duplicates. Cancelled never starts; already-started (even ended
+   early) never restarts; and the window closes at the scheduled end —
+   a server that was down catches up any time before the end, but a
+   sesh that is already over is never resurrected into people's crew
+   lists (the manual button's 12h late window is unchanged). Times are
+   UTC ISO, so this is timezone-proof. A sweep failure is logged and
+   swallowed: it must never take Home down with it. */
+function autoStartDueSessions(now = Date.now()) {
+  let due;
+  try {
+    due = db.prepare(
+      `SELECT s.id FROM sessions s
+       WHERE s.cancelled_at IS NULL
+         AND s.starts_at <= ?
+         AND s.ends_at > ?
+         AND (s.started_crew_id IS NULL OR NOT EXISTS (
+           SELECT 1 FROM crews c WHERE c.id = s.started_crew_id))
+       ORDER BY s.starts_at ASC, s.id ASC`
+    ).all(new Date(now + SESSION_AUTO_START_LEAD_MS).toISOString(),
+      new Date(now).toISOString());
+  } catch (e) {
+    console.error('sesh auto-start sweep failed:', e && e.message);
+    return;
+  }
+  for (const { id } of due) {
+    try {
+      tx(() => {
+        const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(id);
+        if (!s || s.cancelled_at) return;
+        if (now < new Date(s.starts_at).getTime() - SESSION_AUTO_START_LEAD_MS) return;
+        if (now >= new Date(s.ends_at).getTime()) return;
+        if (s.started_crew_id &&
+            db.prepare('SELECT 1 FROM crews WHERE id = ?').get(s.started_crew_id)) return;
+        convertSessionToSesh(s, null);
+      });
+    } catch (e) {
+      console.error('sesh auto-start failed:', e && e.message);
+    }
+  }
 }
 
 /* Fill every open confirmed spot from the front of the waitlist, in
@@ -1631,12 +1739,15 @@ app.post('/api/sessions', (req, res) => {
     ).run(id, p.id, ts);
     return id;
   });
+  // Planned inside the final hour? It is already go-live time.
+  autoStartDueSessions();
   const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
   res.status(201).json({ session: sessionView(s, p.id) });
 });
 
 /* Preview: reading a session link never signs anybody up. */
 app.get('/api/sessions/:token', (req, res) => {
+  autoStartDueSessions(); // an open sesh page polls this, so it flips live on time
   const s = sessionByToken(req.params.token);
   if (!s) return bad(res, 404, 'That sesh link does not match a scheduled sesh.');
   const viewer = sessionViewer(req.query.playerId);
@@ -1647,6 +1758,7 @@ app.get('/api/sessions/:token', (req, res) => {
    one IMMEDIATE transaction; the body returns either { httpError } or the
    JSON to send. */
 function sessionAction(req, res, fn) {
+  autoStartDueSessions(); // before the transaction: a due sesh is live first
   const p = getPlayer(Number((req.body || {}).playerId));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const out = tx(() => {
@@ -1701,7 +1813,12 @@ app.post('/api/sessions/:token/decline', (req, res) => sessionAction(req, res, (
   if (mine) db.prepare("UPDATE session_signups SET status = 'declined' WHERE id = ?").run(mine.id);
   else db.prepare("INSERT INTO session_signups (session_id, player_id, status, created_at) VALUES (?, ?, 'declined', ?)")
     .run(s.id, p.id, nowIso());
-  if (mine && mine.status === 'confirmed') promoteSessionWaitlist(s.id);
+  // Out after go-live: off the live roster too, unless a game already
+  // involves them (the record stays); then the waitlist moves up.
+  if (mine && mine.status === 'confirmed') {
+    removeFromStartedSeshIfNoGames(s, p.id);
+    promoteSessionWaitlist(s.id);
+  }
   return { session: sessionView(sessionByToken(s.token), p.id) };
 }));
 
@@ -1714,10 +1831,13 @@ app.post('/api/sessions/:token/leave', (req, res) => sessionAction(req, res, (s,
   if (!mine) return { session: sessionView(s, p.id) }; // already out: no change
   db.prepare('DELETE FROM session_signups WHERE id = ?').run(mine.id);
   // A confirmed spot opening pulls the earliest waitlisted player in,
-  // right here in the same transaction. (If the sesh already started,
-  // the player who left stays on that sesh's roster — games they played
-  // are part of the record, and they can leave the sesh itself anytime.)
-  if (mine.status === 'confirmed') promoteSessionWaitlist(s.id);
+  // right here in the same transaction. If the sesh already went live,
+  // the player who left comes off its roster too — unless a game in it
+  // already involves them, because games are part of the record.
+  if (mine.status === 'confirmed') {
+    removeFromStartedSeshIfNoGames(s, p.id);
+    promoteSessionWaitlist(s.id);
+  }
   return { session: sessionView(sessionByToken(s.token), p.id) };
 }));
 
@@ -1733,12 +1853,10 @@ app.post('/api/sessions/:token/cancel', (req, res) => sessionAction(req, res, (s
   return { session: sessionView(sessionByToken(s.token), p.id) };
 }));
 
-/* Game day: convert the session into a Quick Pickle Sesh carrying the
-   confirmed players (never the waitlist). The creator or any confirmed
-   player can start it — the organizer running late should not hold up
-   the courts — and it is idempotent: starting again returns the same
-   sesh. The sesh itself belongs to the session's creator, so only they
-   can end or delete it, exactly like a sesh they made by hand. */
+/* Game day, by hand: the creator or any confirmed player can start it
+   earlier than the one-hour auto-start — the organizer running late
+   should not hold up the courts — and it is idempotent: starting again
+   (or tapping after it went live by itself) returns the same sesh. */
 app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s, p) => {
   if (s.cancelled_at) return { httpError: [400, 'This sesh was cancelled, so it cannot be started.'] };
   const mine = db.prepare(
@@ -1759,28 +1877,8 @@ app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s,
   if (Date.now() > new Date(s.ends_at).getTime() + SESSION_START_LATE_MS) {
     return { httpError: [400, 'This sesh ended a while ago, so it cannot be started now.'] };
   }
-  const name = s.title.slice(0, 48).trim() || 'Quick Pickle Sesh';
-  const code = uniqueCrewJoinCode(name);
-  if (!code) return { httpError: [500, 'Could not create a join code — try again.'] };
-  const ts = nowIso();
-  const info = db.prepare(
-    "INSERT INTO crews (name, join_code, created_at, created_by, kind, show_awards) VALUES (?, ?, ?, ?, 'sesh', 1)"
-  ).run(name, code, ts, s.created_by);
-  const crewId = Number(info.lastInsertRowid);
-  const confirmed = db.prepare(
-    "SELECT player_id FROM session_signups WHERE session_id = ? AND status = 'confirmed' ORDER BY id ASC"
-  ).all(s.id);
-  for (const row of confirmed) {
-    db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
-      .run(crewId, row.player_id, ts);
-  }
-  // The organizer is always confirmed (they cannot drop out), but the
-  // caller is guaranteed a roster spot either way.
-  db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, player_id, joined_at) VALUES (?, ?, ?)')
-    .run(crewId, p.id, ts);
-  db.prepare('INSERT INTO activity (crew_id, player_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(crewId, p.id, 'join', `${p.name} started this Quick Pickle Sesh`, ts);
-  db.prepare('UPDATE sessions SET started_crew_id = ? WHERE id = ?').run(crewId, s.id);
+  const crewId = convertSessionToSesh(s, p);
+  if (!crewId) return { httpError: [500, 'Could not create a join code — try again.'] };
   return { session: sessionView(sessionByToken(s.token), p.id), crewId, crews: playerCrews(p.id) };
 }));
 
@@ -1794,6 +1892,7 @@ app.post('/api/sessions/:token/start', (req, res) => sessionAction(req, res, (s,
    log games. Nothing is deleted: games, ratings and history stay, and
    the invite link still shows the cancelled/ended status. */
 app.get('/api/players/:id/sessions', (req, res) => {
+  autoStartDueSessions();
   const p = getPlayer(Number(req.params.id));
   if (!p || p.removed_at) return bad(res, 404, 'Player not found.');
   const rows = db.prepare(
@@ -2001,6 +2100,13 @@ app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
+
+/* Seshes go live by themselves: one sweep at boot (catching up a
+   restart that slept through go-live time, as long as the sesh is not
+   over), then every 30 seconds. Lazy sweeps on the crew/Upcoming/sesh
+   reads cover the gaps, so no external cron is needed on Render. */
+autoStartDueSessions();
+setInterval(autoStartDueSessions, SESSION_AUTO_START_SWEEP_MS).unref();
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
