@@ -135,7 +135,10 @@ button, .tile { touch-action: manipulation; }
 /* My card */
 .mycard { position: relative; }
 #view-player .card { position: relative; }
-.mycard-top { display: flex; align-items: center; gap: 14px; }
+.mycard-top { display: flex; align-items: center; gap: 12px; }
+/* Name/Joined/Reppin column takes the slack and wraps its own text,
+   so the photo and ninja (both flex: none) never get crushed. */
+.mycard-id { flex: 1 1 auto; min-width: 0; }
 
 /* Pickle Ninja belt badge (top-right corner of the player cards) */
 .belt-badge { flex: none; margin-left: auto; width: 78px; text-align: center; cursor: pointer; }
@@ -157,9 +160,10 @@ button, .tile { touch-action: manipulation; }
   background: #fff; border-radius: 50%; padding: 2px; box-shadow: 0 1px 4px rgba(0,0,0,.3);
 }
 .my-name { font-size: 22px; font-weight: 800; }
-/* Crews Reppin (Larry, Dec 11, 2026): up to three regular crews under
-   the Joined date, as plain small dot-separated text — no bubbles. */
-.reppin { margin-top: 8px; font-size: 12.5px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+/* Crews Reppin (Larry, Dec 11, 2026): up to three regular crews tucked
+   up inside the name column, directly under the Joined date, as plain
+   small dot-separated text — no bubbles, not full-width under the header. */
+.reppin { margin-top: 3px; font-size: 11.5px; line-height: 1.3; color: var(--muted); overflow-wrap: anywhere; }
 .crew-rep { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e3ece5; }
 .crew-rep p { margin: 4px 0 0; }
 .crew-rep input[type="checkbox"] { width: 20px; height: 20px; vertical-align: -4px; accent-color: var(--green); }
