@@ -740,3 +740,36 @@ button:disabled { cursor: default; opacity: .55; }
   display: inline-block; width: 20px; height: 20px; margin: 0 6px 0 0; padding: 0;
   -webkit-appearance: auto; appearance: auto; accent-color: var(--green); vertical-align: -4px;
 }
+
+/* Admin dropdown (Larry, Dec 11, 2026): collapsed, admins only. */
+.admin-card { padding: 6px 18px; }
+.admin-dropdown > summary { cursor: pointer; font-weight: 800; font-size: 17px; padding: 12px 0; list-style: none; display: flex; align-items: center; gap: 8px; }
+.admin-dropdown > summary::-webkit-details-marker { display: none; }
+.admin-dropdown > summary::after { content: '▸'; margin-left: auto; color: var(--muted); }
+.admin-dropdown[open] > summary::after { content: '▾'; }
+.admin-dropdown[open] { padding-bottom: 12px; }
+.sess-card .admin-dropdown { border: 2px solid #d8e2da; border-radius: 12px; padding: 0 14px; margin: 14px 0; }
+.admin-role { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--green-dark); background: #e3f4e9; border-radius: 999px; padding: 3px 8px; white-space: nowrap; }
+.admin-heading { margin: 18px 0 6px; }
+.admin-awards { margin-top: 14px; }
+.admin-row { border-top: 1px solid #e6ece7; padding: 9px 0; }
+.admin-row-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.admin-name { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.admin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
+.btn.admin-small { padding: 7px 12px; font-size: 13px; }
+.btn.admin-danger { color: #b3261e; border-color: #efc3c0; background: #fff7f6; }
+/* Same squared-up iPhone boxes as Create a sesh. */
+.admin-dropdown input:not([type="checkbox"]), .admin-dropdown select, .admin-dropdown textarea {
+  display: block; width: 100%; min-width: 0; max-width: 100%;
+  margin: 5px 0 0; padding: 12px; box-sizing: border-box;
+  -webkit-appearance: none; appearance: none;
+  font: inherit; font-size: 17px; font-weight: 400;
+  border: 2px solid #cfdcd3; border-radius: 10px; background: #fbfdfb; color: var(--ink);
+}
+.admin-dropdown input:not([type="checkbox"]), .admin-dropdown select { height: 50px; }
+.admin-dropdown textarea { resize: vertical; }
+.admin-dropdown input[type="date"], .admin-dropdown input[type="time"] { text-align: left; }
+.admin-dropdown select { padding-right: 36px; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%235c6f63' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 13px center; }
+.admin-dropdown select:focus, .admin-dropdown textarea:focus { outline: none; border-color: var(--green); }

@@ -459,6 +459,9 @@
       </div>
     </div>
 
+    <!-- Admin dropdown: rendered only for an admin/co-admin, collapsed. -->
+    <div id="crew-admin"></div>
+
     <div id="format-sesh-card" class="hidden"></div>
 
     <div class="card" id="quick-add-card">
@@ -494,14 +497,12 @@
       <h2>⚡ Sesh breakdown</h2>
       <p class="muted small" style="margin-top:-6px" id="sesh-sub"></p>
       <div id="sesh-awards"></div>
-      <button id="btn-end-sesh" class="btn hidden">This sesh is over</button>
       <button id="btn-remove-sesh" class="btn hidden">Remove from my page</button>
       <p id="sesh-msg" class="muted small"></p>
     </div>
 
     <div id="crew-awards-settings" class="card hidden">
       <label class="kind-option"><input id="my-show-awards" type="checkbox" checked> <span id="my-show-awards-label">Show daily awards on my screen</span></label>
-      <label id="crew-awards-option" class="kind-option hidden"><input id="crew-show-awards" type="checkbox" checked> <span id="crew-show-awards-label">Show daily awards for this crew</span></label>
       <p id="crew-awards-msg" class="muted small"></p>
     </div>
 
@@ -566,9 +567,8 @@
 
     <div class="card" id="crew-manage-card">
       <button id="btn-leave-crew" class="btn hidden" type="button">Leave</button>
-      <button id="btn-delete-crew" class="btn hidden" type="button">Delete</button>
       <p id="leave-crew-msg" class="muted small"></p>
-      <p class="muted small">Leaving takes it off your list and roster — your games there stay in the record, your PPI doesn't change, and you can rejoin anytime. Deleting (only a crew you started, and only before any games are logged in it) removes it for everyone.</p>
+      <p class="muted small">Leaving takes it off your list and roster — your games there stay in the record, your PPI doesn't change, and you can rejoin anytime.</p>
     </div>
     </div>
   </section>

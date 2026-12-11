@@ -387,6 +387,7 @@ function renderCrewScreen() {
 }
 
 async function openCrewDetail(id) {
+  crewAdminOpen = false; // Admin is collapsed every time a page opens
   await selectCrew(id);
   if (!currentCrew() || currentCrew().id !== id) { crewScreen = 'menu'; renderCrewScreen(); return false; }
   crewScreen = 'detail';
@@ -1444,16 +1445,10 @@ function renderAwardSettings() {
     : crew.myShowAwards !== false;
   settings.classList.remove('hidden');
   $('my-show-awards-label').textContent = isSesh ? 'Show awards on my screen' : 'Show daily awards on my screen';
-  $('crew-show-awards-label').textContent = isSesh ? 'Show awards for this sesh' : 'Show daily awards for this crew';
   const myBox = $('my-show-awards');
   myBox.checked = myOn;
   myBox.disabled = !crewOn;
-  const crewOption = $('crew-awards-option');
-  const isCreator = !!crewDetail.crew.createdBy && crewDetail.crew.createdBy === (me && me.id);
-  crewOption.classList.toggle('hidden', !isCreator);
-  const crewBox = $('crew-show-awards');
-  crewBox.checked = crewOn;
-  crewBox.disabled = false;
+  // The group-wide toggle lives in the Admin dropdown (Dec 11, 2026).
   $('crew-awards-msg').textContent = !crewOn
     ? (isSesh
       ? 'Awards are off for this sesh, so they\'re hidden for everyone. Games still count.'
@@ -1491,6 +1486,7 @@ async function saveAwardSetting(scope, checkbox) {
   // Re-render from confirmed state (or the old state after an error). The
   // award DOM is already loaded, so this hides/shows it without a reload.
   renderAwardSettings();
+  renderCrewAdmin();
 }
 
 /* Add a crew on the crew menu (Larry, Dec 11, 2026): crews are where
@@ -1894,7 +1890,7 @@ function renderFormatSesh() {
       <div class="fmt-head-row"><h1>${esc(title)}</h1>
         <button class="btn fmt-refresh" type="button" id="btn-format-refresh">↻ Refresh</button></div>
       <p class="muted small">${fmtPlural(Number(fs.courtCount) || 1, 'court')} · ${esc(target)}-round target · every game moves PPI</p>
-      ${isOrganizer && !isOver ? '<button class="btn linklike" type="button" id="btn-format-end-scroll">Done playing? End the sesh in the breakdown below</button>' : ''}
+      ${isOrganizer && !isOver ? '<button class="btn linklike" type="button" id="btn-format-end-scroll">Done playing? End the sesh in Admin</button>' : ''}
     </div>${body}`;
   wireFormatSesh(fs, crew);
 }
@@ -1928,7 +1924,8 @@ function wireFormatSesh(fs, crew) {
   });
   const endScroll = $('btn-format-end-scroll');
   if (endScroll) endScroll.addEventListener('click', () => {
-    const card = $('sesh-card');
+    crewAdminOpen = true; renderCrewAdmin();
+    const card = $('crew-admin');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   wrap.querySelectorAll('[data-format-player]').forEach(box => box.addEventListener('change', () => {
@@ -2040,8 +2037,6 @@ function renderSesh() {
     }
     $('sesh-awards').innerHTML = lines.join('');
   }
-  const canEnd = !ended && crewDetail.crew.createdBy === (me && me.id);
-  $('btn-end-sesh').classList.toggle('hidden', !canEnd);
   $('btn-remove-sesh').classList.toggle('hidden', !ended);
 }
 
@@ -2117,13 +2112,163 @@ async function saveCrewRep(checkbox) {
   renderCrewRep();
 }
 
+/* Admin controls (Larry, Dec 11, 2026): one collapsed dropdown, only
+   ever rendered for an admin/co-admin (the organizer for a sesh) —
+   the server sends no admin block to anybody else and re-checks every
+   action. Janitor, not gatekeeper: no approving members, no editing
+   ratings, no deleting games, and any member can still invite. */
+let crewAdminOpen = false;
+let sessionAdminOpen = false;
+
+async function crewAdminAction(work, success) {
+  try {
+    await work();
+    await refreshAll();
+    if (success) toast(success);
+  } catch (e) { toast(e.message); renderCrewAdmin(); }
+}
+
+function renderCrewAdmin() {
+  const wrap = $('crew-admin');
+  if (!wrap) return;
+  const crew = currentCrew();
+  const a = crewDetail && crew && crewDetail.crew.id === crew.id ? crewDetail.admin : null;
+  if (!a) { wrap.innerHTML = ''; return; }
+  const isSesh = crew.kind === 'sesh';
+  const isAdmin = a.role === 'admin';
+  const coIds = new Set(a.coAdminIds || []);
+  const roster = [...(crewDetail.roster || [])].sort((x, y) =>
+    (x.id === a.adminPlayerId ? 0 : coIds.has(x.id) ? 1 : 2) -
+    (y.id === a.adminPlayerId ? 0 : coIds.has(y.id) ? 1 : 2) ||
+    String(x.name).localeCompare(String(y.name)));
+  const roleOf = (p) => p.id === a.adminPlayerId ? (isSesh ? 'Organizer' : 'Admin')
+    : coIds.has(p.id) ? 'Co-admin' : '';
+  const people = a.sessionToken
+    ? `<p class="muted small">Sign-ups and the waitlist live on the invite page, so a spot you free moves the line up.</p>
+       <button class="btn" type="button" id="admin-manage-signups">Manage sign-ups &amp; waitlist</button>`
+    : roster.map(p => {
+      const actions = [];
+      if (!isSesh && isAdmin && p.id !== a.adminPlayerId) {
+        actions.push(`<button class="btn admin-small" type="button" data-admin-co="${esc(p.id)}" data-on="${coIds.has(p.id) ? '0' : '1'}">${coIds.has(p.id) ? 'Remove co-admin' : 'Make co-admin'}</button>`);
+      }
+      if (p.id !== a.adminPlayerId && p.id !== me.id && (isAdmin || !coIds.has(p.id))) {
+        actions.push(`<button class="btn admin-small admin-danger" type="button" data-admin-remove="${esc(p.id)}">Remove</button>`);
+      }
+      return `<div class="admin-row"><div class="admin-row-main">${fmtAvatar(p)}
+        <span class="admin-name">${esc(p.name)}${p.id === me.id ? ' (you)' : ''}</span>
+        ${roleOf(p) ? `<span class="admin-role">${esc(roleOf(p))}</span>` : ''}</div>
+        ${actions.length ? `<div class="admin-actions">${actions.join('')}</div>` : ''}</div>`;
+    }).join('');
+  const transferTargets = roster.filter(p => p.id !== a.adminPlayerId);
+  wrap.innerHTML = `<div class="card admin-card">
+    <details class="admin-dropdown" id="crew-admin-dropdown"${crewAdminOpen ? ' open' : ''}>
+      <summary>⚙️ Admin <span class="admin-role">${isSesh ? 'Organizer' : isAdmin ? 'Admin' : 'Co-admin'}</span></summary>
+      <p class="muted small">Tidy-up tools only. Any member can still invite people, and nobody here can approve members, edit a rating, or delete a game.</p>
+      <label>${isSesh ? 'Sesh' : 'Crew'} name${isSesh ? '' : ' <span class="hint">(18 characters max)</span>'}
+        <input id="admin-name" type="text" maxlength="${isSesh ? 48 : 18}" value="${esc(crew.name)}"></label>
+      <button class="btn" type="button" id="admin-rename">Save name</button>
+      <label class="kind-option admin-awards"><input id="admin-show-awards" type="checkbox"${crewDetail.crew.showAwards !== false ? ' checked' : ''}>
+        <span>${isSesh ? 'Show awards for this sesh' : 'Show daily awards for this crew'}</span></label>
+      ${a.canEditCourts ? `<label>Courts <span class="hint">(until Round 1 is drawn)</span>
+        <input id="admin-courts" type="number" min="1" max="16" step="1" inputmode="numeric" value="${esc(a.courtCount)}"></label>
+        <button class="btn" type="button" id="admin-save-courts">Save courts</button>` : ''}
+      <h3 class="admin-heading">People</h3>
+      ${people}
+      ${!isSesh && isAdmin && transferTargets.length ? `<h3 class="admin-heading">Transfer crew</h3>
+        <label>New admin <select id="admin-transfer-to">${transferTargets.map(p =>
+          `<option value="${esc(p.id)}">${esc(p.name)}${coIds.has(p.id) ? ' (co-admin)' : ''}</option>`).join('')}</select></label>
+        <button class="btn" type="button" id="admin-transfer">Transfer crew</button>
+        <p class="muted small">You'll stay on as a co-admin.</p>` : ''}
+      <h3 class="admin-heading">Invite code</h3>
+      <p class="muted small">Current code <strong>${esc(crew.joinCode)}</strong>. Reset it if the link was forwarded too far — old links and QR codes stop working.</p>
+      <button class="btn" type="button" id="admin-reset-code">Reset join code</button>
+      ${isSesh && !crew.isOver ? `<h3 class="admin-heading">Wrap up</h3>
+        <button class="btn" type="button" id="admin-end-sesh">This sesh is over</button>` : ''}
+      ${isAdmin ? `<h3 class="admin-heading">Delete</h3>
+        ${a.gameCount ? `<p class="muted small">Games are logged here, so this ${isSesh ? 'sesh' : 'crew'} is part of everybody's record and cannot be deleted.</p>`
+          : `<button class="btn admin-danger" type="button" id="admin-delete">Delete ${isSesh ? 'sesh' : 'crew'}</button>`}` : ''}
+      <p id="admin-msg" class="muted small"></p>
+    </details></div>`;
+
+  const details = $('crew-admin-dropdown');
+  details.addEventListener('toggle', () => { crewAdminOpen = details.open; });
+  $('admin-rename').addEventListener('click', () => crewAdminAction(async () => {
+    await api(`/api/crews/${crew.id}/admin/rename`, {
+      method: 'POST', body: { playerId: me.id, name: $('admin-name').value },
+    });
+  }, 'Name saved.'));
+  $('admin-show-awards').addEventListener('change', (e) => saveAwardSetting('crew', e.target));
+  const courts = $('admin-save-courts');
+  if (courts) courts.addEventListener('click', () => crewAdminAction(async () => {
+    await api(`/api/crews/${crew.id}/admin/courts`, {
+      method: 'POST', body: { playerId: me.id, courtCount: Number($('admin-courts').value) },
+    });
+  }, 'Courts saved.'));
+  const manage = $('admin-manage-signups');
+  if (manage) manage.addEventListener('click', async () => { if (await openSession(a.sessionToken, 'crew')) { sessionAdminOpen = true; renderSession(); } });
+  wrap.querySelectorAll('[data-admin-co]').forEach(btn => btn.addEventListener('click', () => {
+    const p = roster.find(x => String(x.id) === btn.dataset.adminCo);
+    const on = btn.dataset.on === '1';
+    if (!on && !confirm(`Remove ${p.name} as co-admin? They stay in the crew.`)) return;
+    crewAdminAction(async () => {
+      await api(`/api/crews/${crew.id}/admin/co-admin`, {
+        method: 'POST', body: { playerId: me.id, memberId: p.id, coAdmin: on },
+      });
+    }, on ? `${p.name} is a co-admin.` : `${p.name} is no longer a co-admin.`);
+  }));
+  wrap.querySelectorAll('[data-admin-remove]').forEach(btn => btn.addEventListener('click', () => {
+    const p = roster.find(x => String(x.id) === btn.dataset.adminRemove);
+    if (!confirm(`Remove ${p.name} from "${crew.name}"? Their games, PPI and history stay, and a current member's invite can bring them back.`)) return;
+    crewAdminAction(async () => {
+      await api(`/api/crews/${crew.id}/admin/remove-member`, {
+        method: 'POST', body: { playerId: me.id, memberId: p.id },
+      });
+    }, `${p.name} removed.`);
+  }));
+  const transfer = $('admin-transfer');
+  if (transfer) transfer.addEventListener('click', () => {
+    const p = roster.find(x => String(x.id) === $('admin-transfer-to').value);
+    if (!p || !confirm(`Transfer "${crew.name}" to ${p.name}? They become the admin and you stay on as a co-admin.`)) return;
+    crewAdminAction(async () => {
+      await api(`/api/crews/${crew.id}/admin/transfer`, {
+        method: 'POST', body: { playerId: me.id, memberId: p.id },
+      });
+    }, `${p.name} is the crew admin now.`);
+  });
+  $('admin-reset-code').addEventListener('click', () => {
+    if (!confirm('Reset the join code? Every invite link and QR code already shared stops working. Current members are untouched.')) return;
+    crewAdminAction(async () => {
+      await api(`/api/crews/${crew.id}/admin/reset-join-code`, {
+        method: 'POST', body: { playerId: me.id },
+      });
+    }, 'New join code is live — old links are dead.');
+  });
+  const end = $('admin-end-sesh');
+  if (end) end.addEventListener('click', () => {
+    if (!confirm(`This sesh is over? "${crew.name}" locks with the final stats and no more games can be logged in it. It comes off everybody's page 24 hours from now.`)) return;
+    crewAdminAction(async () => {
+      await api(`/api/crews/${crew.id}/end`, { method: 'POST', body: { playerId: me.id } });
+    }, 'Sesh ended — final stats locked in.');
+  });
+  const del = $('admin-delete');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm(`Delete "${crew.name}" for everyone? This only works while no games have been logged in it.`)) return;
+    try {
+      await api(`/api/crews/${crew.id}`, { method: 'DELETE', body: { playerId: me.id } });
+      toast(`"${crew.name}" is deleted.`);
+      crewScreen = 'menu'; crewAdminOpen = false;
+      await refreshAll();
+      window.scrollTo({ top: 0 });
+    } catch (e) { toast(e.message); }
+  });
+}
+
 function renderCrew() {
   const mq = $('ms-query'); if (mq) { mq.value = ''; $('ms-results').innerHTML = ''; $('ms-msg').textContent = ''; }
   renderMyCrews();
   const crew = currentCrew();
   if (!crew || !crewDetail) {
     $('btn-leave-crew').classList.add('hidden');
-    $('btn-delete-crew').classList.add('hidden');
     $('invite-crew-name').textContent = 'a crew';
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet — add one from the crew menu.</p>';
     $('activity').innerHTML = '';
@@ -2139,6 +2284,7 @@ function renderCrew() {
     renderAlmost();
     renderAwards();
     renderAwardSettings();
+    renderCrewAdmin();
     renderCrewScreen();
     return;
   }
@@ -2165,13 +2311,11 @@ function renderCrew() {
   renderAlmost();
   renderAwards();
   renderAwardSettings();
+  renderCrewAdmin();
   $('invite-crew-name').textContent = crew.name;
   const leaveBtn = $('btn-leave-crew');
   leaveBtn.textContent = `Leave "${crew.name}"`;
   leaveBtn.classList.remove('hidden');
-  const delBtn = $('btn-delete-crew');
-  delBtn.textContent = `Delete "${crew.name}"`;
-  delBtn.classList.toggle('hidden', crew.createdBy !== (me && me.id));
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
   $('roster-title').textContent = `${crew.name} roster (${crewDetail.roster.length})`;
@@ -2878,6 +3022,7 @@ async function fetchSession(token) {
 }
 
 async function openSession(token, fromView = 'home') {
+  sessionAdminOpen = false; // collapsed every time a sesh opens
   sessionBackView = fromView;
   try {
     displaySession(await fetchSession(token)); // always fresh, never a snapshot
@@ -2916,6 +3061,7 @@ async function refreshCurrentSession() {
   if (!currentSession || sessionBusy || document.hidden) return;
   if ($('view-session').classList.contains('hidden')) return;
   if (document.querySelector('.modal:not(.hidden)')) return; // never clobber a modal
+  if (document.querySelector('#session-admin-dropdown[open]')) return; // never clobber admin typing
   const token = currentSession.token;
   let fresh;
   try { fresh = await fetchSession(token); } catch { return; } // keep showing the last good state
@@ -2928,6 +3074,121 @@ async function refreshCurrentSession() {
 }
 window.addEventListener('focus', refreshCurrentSession);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCurrentSession(); });
+
+/* Planned-sesh organizer dropdown: edit before it starts, manage the
+   roster/waitlist, cancel. Organizer only, collapsed by default. */
+const localInputDate = (iso) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const localInputTime = (iso) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+function sessionAdminHtml(s, cancelled, ended, started) {
+  if (!s.isOrganizer || cancelled || ended) return '';
+  const row = (p, status, i, total) => {
+    if (s.organizer && p.id === s.organizer.id) {
+      return `<div class="admin-row"><div class="admin-row-main">${fmtAvatar(p)}
+        <span class="admin-name">${esc(p.name)} (you)</span><span class="admin-role">Organizer</span></div></div>`;
+    }
+    const actions = status === 'waitlisted'
+      ? `${i > 0 ? `<button class="btn admin-small" type="button" data-sess-admin="up" data-id="${esc(p.id)}">↑ Up</button>` : ''}
+         ${i < total - 1 ? `<button class="btn admin-small" type="button" data-sess-admin="down" data-id="${esc(p.id)}">↓ Down</button>` : ''}`
+      : ((s.waitlist || []).length
+        ? `<button class="btn admin-small" type="button" data-sess-admin="to-waitlist" data-id="${esc(p.id)}">To waitlist</button>` : '');
+    return `<div class="admin-row"><div class="admin-row-main">${fmtAvatar(p)}
+      <span class="admin-name">${esc(p.name)}</span>
+      ${status === 'waitlisted' ? `<span class="admin-role">#${i + 1} waiting</span>` : ''}</div>
+      <div class="admin-actions">${actions}
+      <button class="btn admin-small admin-danger" type="button" data-sess-admin="remove" data-id="${esc(p.id)}">Remove</button></div></div>`;
+  };
+  return `<details class="admin-dropdown" id="session-admin-dropdown"${sessionAdminOpen ? ' open' : ''}>
+    <summary>⚙️ Admin <span class="admin-role">Organizer</span></summary>
+    ${started
+      ? '<p class="muted small">This sesh has started, so its time, place and spots are locked. You can still rename it, fix format scores, and end it on the sesh page.</p>'
+      : `<label>Sesh name <input id="sess-admin-title" type="text" maxlength="100" value="${esc(s.title)}"></label>
+    <label>Date <input id="sess-admin-date" type="date" value="${esc(localInputDate(s.startsAt))}"></label>
+    <div class="plan-time-row">
+      <label>Starts <input id="sess-admin-start" type="time" value="${esc(localInputTime(s.startsAt))}"></label>
+      <label>Ends <input id="sess-admin-end" type="time" value="${esc(localInputTime(s.endsAt))}"></label>
+    </div>
+    <label>Location <input id="sess-admin-location" type="text" maxlength="160" value="${esc(s.location)}"></label>
+    <div class="plan-time-row">
+      <label>Spots <input id="sess-admin-spots" type="number" min="2" max="64" step="1" inputmode="numeric" value="${esc(s.spots)}"></label>
+      <label>Courts <input id="sess-admin-court-count" type="number" min="1" max="16" step="1" inputmode="numeric" value="${esc(s.courtCount || 2)}"></label>
+    </div>
+    <label>Courts reserved? <select id="sess-admin-courts-reserved">
+      <option value="no"${s.courtsReserved ? '' : ' selected'}>No</option>
+      <option value="yes"${s.courtsReserved ? ' selected' : ''}>Yes</option></select></label>
+    <label>Note <span class="hint">(optional)</span>
+      <textarea id="sess-admin-note" rows="3" maxlength="1000">${esc(s.note || '')}</textarea></label>
+    <button class="btn primary" type="button" id="sess-admin-save">Save sesh details</button>
+    <p class="muted small">Adding spots moves the waitlist up right away. Spots cannot go below the players already confirmed.</p>`}
+    <h3 class="admin-heading">People</h3>
+    ${(s.confirmed || []).map((p, i) => row(p, 'confirmed', i, (s.confirmed || []).length)).join('')}
+    ${(s.waitlist || []).length ? `<h3 class="admin-heading">Waitlist</h3>
+      ${(s.waitlist || []).map((p, i) => row(p, 'waitlisted', i, (s.waitlist || []).length)).join('')}` : ''}
+    ${started ? '' : `<h3 class="admin-heading">Cancel</h3>
+      <button class="btn admin-danger" type="button" data-sess="cancel">Cancel sesh</button>`}
+  </details>`;
+}
+
+function wireSessionAdmin(s) {
+  const details = $('session-admin-dropdown');
+  if (!details) return;
+  details.addEventListener('toggle', () => { sessionAdminOpen = details.open; });
+  const save = $('sess-admin-save');
+  if (save) save.addEventListener('click', async () => {
+    const date = $('sess-admin-date').value;
+    const startsAt = new Date(`${date}T${$('sess-admin-start').value}`);
+    const endsAt = new Date(`${date}T${$('sess-admin-end').value}`);
+    if (!date || isNaN(startsAt) || isNaN(endsAt)) { toast('Pick a valid date, start time and end time.'); return; }
+    if (endsAt <= startsAt) { toast('The end time needs to be after the start time.'); return; }
+    save.disabled = true; sessionBusy = true;
+    try {
+      const d = await api(`/api/sessions/${encodeURIComponent(s.token)}/admin/edit`, {
+        method: 'POST',
+        body: {
+          playerId: me.id,
+          title: $('sess-admin-title').value,
+          location: $('sess-admin-location').value,
+          note: $('sess-admin-note').value,
+          startsAt: startsAt.toISOString(),
+          endsAt: endsAt.toISOString(),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          spots: Number($('sess-admin-spots').value),
+          courtCount: Number($('sess-admin-court-count').value),
+          courtsReserved: $('sess-admin-courts-reserved').value === 'yes',
+        },
+      });
+      currentSession = d.session;
+      sessionBusy = false;
+      await loadMySessions(); renderUpcoming();
+      renderSession();
+      toast('Sesh details saved.');
+    } catch (e) { sessionBusy = false; save.disabled = false; toast(e.message); }
+  });
+  details.querySelectorAll('[data-sess-admin]').forEach(btn => btn.addEventListener('click', async () => {
+    const action = btn.dataset.sessAdmin;
+    const p = [...(s.confirmed || []), ...(s.waitlist || [])].find(x => String(x.id) === btn.dataset.id);
+    if (!p) return;
+    if (action === 'remove' && !confirm(`Remove ${p.name} from this sesh? The waitlist moves up if a spot opens, and they can say I'm in again with the link.`)) return;
+    if (action === 'to-waitlist' && !confirm(`Move ${p.name} to the back of the waitlist? The first person waiting takes the spot.`)) return;
+    btn.disabled = true; sessionBusy = true;
+    try {
+      const d = await api(`/api/sessions/${encodeURIComponent(s.token)}/admin/roster`, {
+        method: 'POST', body: { playerId: me.id, memberId: p.id, action },
+      });
+      currentSession = d.session;
+      sessionBusy = false;
+      await loadMySessions(); renderUpcoming();
+      renderSession();
+      toast(action === 'remove' ? `${p.name} removed.` : 'Roster updated.');
+    } catch (e) { sessionBusy = false; btn.disabled = false; toast(e.message); }
+  }));
+}
 
 function renderSession() {
   const s = currentSession;
@@ -3027,7 +3288,7 @@ function renderSession() {
       <button class="btn secondary sess-btn" type="button" data-sess="share">Share invite</button>
       ${s.isOrganizer ? '<div class="sess-linkrow"><button type="button" data-sess="copy">Copy link</button></div>' : ''}
       <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> under your player card, so it's there when you open PPI.</span></div>
-      ${s.isOrganizer ? '<button class="sess-cant" type="button" data-sess="cancel">Cancel sesh</button>' : ''}`;
+`;
   } else if (!cancelled && s.myStatus === 'waitlisted') {
     actions = `${shareLinks}
       <div class="sess-saved"><span>📌</span><span><b>Saved to Upcoming</b> under your player card, so it's there when you open PPI.</span></div>`;
@@ -3068,12 +3329,14 @@ function renderSession() {
       ${waitlist.length ? `
         <div class="sess-section-head"><h2>Waitlist</h2><span>${waitlist.length} waiting</span></div>
         <div class="sess-roster">${waitlist.map((p, i) => sessTile(p, i + 1)).join('')}</div>` : ''}
+      ${sessionAdminHtml(s, cancelled, ended, started)}
       ${actions}
       ${goLiveNote}
     </div>`;
 
   $('session-wrap').querySelectorAll('[data-sess]').forEach(b =>
     b.addEventListener('click', () => sessionButton(b.dataset.sess)));
+  wireSessionAdmin(s);
 }
 
 function sessionButton(what) {
@@ -3589,7 +3852,6 @@ function wireEvents() {
   });
   $('crew-rep').addEventListener('change', (e) => saveCrewRep(e.target));
   $('my-show-awards').addEventListener('change', (e) => saveAwardSetting('mine', e.target));
-  $('crew-show-awards').addEventListener('change', (e) => saveAwardSetting('crew', e.target));
 
   $('btn-create-crew').addEventListener('click', async () => {
     // Standing crews only — seshes are created in the one Create a
@@ -3608,16 +3870,6 @@ function wireEvents() {
       msg.textContent = `Crew created — "${data.crew.name}" is live. Share its join code (${data.crew.joinCode}) to bring your group in.`;
       toast(msg.textContent);
       await openCrewDetail(data.crew.id); // straight to the new crew's own page
-    } catch (e) { msg.textContent = e.message; }
-  });
-
-  $('btn-end-sesh').addEventListener('click', async () => {
-    const crew = currentCrew(); if (!crew) return;
-    if (!confirm(`This sesh is over? "${crew.name}" locks with the final stats and no more games can be logged in it. It comes off everybody's page 24 hours from now.`)) return;
-    const msg = $('sesh-msg');
-    try {
-      await api(`/api/crews/${crew.id}/end`, { method: 'POST', body: { playerId: me.id } });
-      await refreshAll();
     } catch (e) { msg.textContent = e.message; }
   });
 
@@ -3643,20 +3895,6 @@ function wireEvents() {
     try {
       await api(`/api/crews/${crew.id}/leave`, { method: 'POST', body: { playerId: me.id } });
       msg.textContent = `You left "${crew.name}".`;
-      toast(msg.textContent);
-      crewScreen = 'menu';
-      await refreshAll();
-      window.scrollTo({ top: 0 });
-    } catch (e) { msg.textContent = e.message; }
-  });
-
-  $('btn-delete-crew').addEventListener('click', async () => {
-    const crew = currentCrew(); if (!crew) return;
-    if (!confirm(`Delete "${crew.name}" for everyone? This only works while no games have been logged in it.`)) return;
-    const msg = $('leave-crew-msg');
-    try {
-      await api(`/api/crews/${crew.id}`, { method: 'DELETE', body: { playerId: me.id } });
-      msg.textContent = `"${crew.name}" is deleted.`;
       toast(msg.textContent);
       crewScreen = 'menu';
       await refreshAll();
