@@ -126,15 +126,12 @@ function renderCardPng({ headline, title, line1, line2, line2Min = 20, pillText,
       <stop offset="0%" stop-color="#2e9e5b" stop-opacity="0.28"/>
       <stop offset="68%" stop-color="#2e9e5b" stop-opacity="0"/>
     </radialGradient>
-    <clipPath id="badgeClip"><circle cx="237" cy="308" r="191"/></clipPath>
   </defs>
   <rect width="1200" height="630" fill="#0d1b16"/>
   <circle cx="220" cy="315" r="310" fill="url(#glow)"/>
-  <g clip-path="url(#badgeClip)">
-    <image href="${badge()}" x="-15" y="56" width="504" height="504"/>
-  </g>
+  <image href="${badge()}" x="46" y="117" width="382" height="382"/>
   <g font-family="DejaVu Sans">
-    <text x="${X}" y="100" font-size="23" font-weight="700" letter-spacing="4" fill="#f2c230">PPI — PICKUP PICKLEBALL INDEX</text>
+    <text x="${X}" y="100" font-size="23" font-weight="700" letter-spacing="4" fill="#f2c230">PPI</text>
     <text x="${X}" y="176" font-size="68" font-weight="700" letter-spacing="-1.5" fill="#ffffff">${escXml(headline[0])}</text>
     <text x="${X}" y="247" font-size="68" font-weight="700" letter-spacing="-1.5" fill="#ffffff">${escXml(headline[1])}</text>
     <text x="${X}" y="326" font-size="${t.size}" font-weight="700" fill="#62d68d">${escXml(t.text)}</text>
@@ -182,7 +179,7 @@ function renderCrewInvitePng({ name, kind, ended }) {
   return renderCardPng({
     headline: ['You’re invited', sesh ? 'to the sesh!' : 'to the crew!'],
     title: name || (sesh ? 'Quick Pickle Sesh' : 'PPI crew'),
-    line1: 'on PPI — Pickup Pickleball Index',
+    line1: 'on PPI',
     line2: 'The rating system built for pickup pickleball',
     pillText: ended ? 'This sesh has ended' : sesh ? 'Tap to join the sesh' : 'Tap to join the crew',
     pillGrey: !!ended,
