@@ -27,12 +27,12 @@ body {
      up under the clock and leaves a cloudy strip (Larry, Dec 9, 2026). */
   padding: calc(14px + env(safe-area-inset-top, 0px)) 12px 6px;
 }
-.brand { font-size: 34px; font-weight: 800; letter-spacing: 1px; }
-.brand span { color: var(--accent); }
-.brand-badge { width: 54px; height: 54px; border-radius: 50%; vertical-align: -15px; }
+/* Logo alone in the header (Larry, Dec 11, 2026): PPI is the brand,
+   no yellow PPI text or spelled-out tagline beside it. */
+.brand { line-height: 0; }
+.brand-badge { width: 76px; height: 76px; border-radius: 50%; }
 .onboard-badge { text-align: center; margin: 2px 0 10px; }
 .onboard-badge img { width: 96px; height: 96px; border-radius: 50%; }
-.tagline { color: #bcd8c6; font-size: 14.5px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; }
 .card-seal { text-align: right; margin-top: 12px; }
 .card-seal img { width: 43px; height: 43px; border-radius: 50%; }
 .app-footer { text-align: center; padding: 26px 12px 30px; }

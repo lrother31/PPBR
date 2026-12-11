@@ -1272,22 +1272,19 @@ async function drawAwardImage(d) {
      card — the brand travels with the brag (Larry, Dec 9, 2026). */
   const badgeImg = await loadShareImg('/icon-512.png');
   if (badgeImg) {
-    const bs = 126;
-    x.save();
-    x.beginPath(); x.arc(968, 950, 58, 0, Math.PI * 2); x.clip();
+    const bs = 116; // new logo is full-bleed transparent — no circle clip, rim intact
     x.drawImage(badgeImg, 968 - bs / 2, 950 - bs / 2, bs, bs);
-    x.restore();
   }
   x.fillStyle = 'rgba(255,255,255,.78)';
   x.font = '600 34px system-ui, -apple-system, sans-serif';
-  x.fillText('PPI — Pickup Pickleball Index • ppbr.onrender.com', S / 2, 998);
+  x.fillText('PPI • ppbr.onrender.com', S / 2, 998);
   return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
 }
 
 async function shareAward(kind) {
   const d = awardShareData(kind);
   if (!d) { toast('No winner yet — log a game first, then share the brag.'); return; }
-  const text = `${d.emoji} ${d.title} — ${d.headline}: ${d.stat}${d.extra ? ` (${d.extra})` : ''} • ${d.crewName}, ${d.dateLabel} • PPI — Pickup Pickleball Index`;
+  const text = `${d.emoji} ${d.title} — ${d.headline}: ${d.stat}${d.extra ? ` (${d.extra})` : ''} • ${d.crewName}, ${d.dateLabel} • PPI`;
   let blob = null;
   try { blob = await drawAwardImage(d); } catch (e) { blob = null; }
   if (blob) {
@@ -1832,7 +1829,7 @@ async function runMemberSearch() {
 
 async function shareText(text, url) {
   if (navigator.share) {
-    try { await navigator.share({ title: 'PPI — Pickup Pickleball Index', text, url }); return; }
+    try { await navigator.share({ title: 'PPI', text, url }); return; }
     catch { /* user cancelled or share failed — fall through to copy */ }
   }
   try {
