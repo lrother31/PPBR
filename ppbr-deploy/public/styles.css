@@ -70,7 +70,10 @@ main { max-width: 560px; margin: 0 auto; padding: 10px 12px; }
 .gherkin-count { font-size: 24px; font-weight: 800; color: #b3261e; }
 .crew-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; text-align: left; background: var(--card); border: 2px solid #d8e2da; border-radius: 12px; padding: 10px 12px; margin: 0 0 8px; cursor: pointer; font: inherit; color: var(--ink); }
 .crew-row.selected { border-color: var(--green); background: #f2fbf5; }
-.crew-row-name { font-weight: 700; }
+.crew-row-name { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.crew-row-meta { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.crew-section-title { margin: 14px 0 8px; font-size: 16px; }
+.crew-section-title:first-child { margin-top: 2px; }
 .kind-option { display: block; font-weight: 600; margin-bottom: 4px; }
 .card.sesh-card { border: 3px solid #f59e0b; background: #fffaf0; }
 .card.winner-card { border: 3px solid var(--green); background: #f2fbf5; }
