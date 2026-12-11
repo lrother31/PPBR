@@ -38,9 +38,9 @@ let sessionPollTimer = null;  // 10s live-spots poll, only while the session vie
 let sessionBusy = false;      // a join/leave/cancel/start request is in flight
 let pendingSessionAction = null; // 'decline' | 'cancel' awaiting the confirm modal
 let crewScreen = 'menu';      // Crews tab: 'menu' (seshes + crews + add) | 'detail' (one crew's page)
-let newCrewKind = 'crew';     // which Add panel is open on the crew menu: 'crew' | 'sesh'
 let joinedCrewId = null;      // just joined by link/code — land on that crew's page
-let planBackView = 'home';    // where Plan a sesh was opened from
+let seshBackView = 'home';    // where Create a sesh was opened from
+let seshBackCrewId = null;    // ...or the crew page it was opened from, to go straight back there
 let sessionBackView = 'home'; // where a scheduled sesh was opened from
 
 /* ---- Add to Home Screen (install) ---- */
@@ -600,6 +600,17 @@ function switchView(name, opts = {}) {
 
 /* ================= HOME ================= */
 
+/* Crews Reppin (Larry, Dec 11, 2026): up to three regular crews on
+   the card, right under the Joined date. Nobody repped, no line. */
+function renderReppin(el, p) {
+  const crews = ((p && p.reppedCrews) || []).slice(0, 3);
+  el.classList.toggle('hidden', !crews.length);
+  el.innerHTML = crews.length
+    ? `<span class="reppin-label">Crews Reppin:</span>` +
+      crews.map(c => `<span class="reppin-chip">👥 ${esc(c.name)}</span>`).join('')
+    : '';
+}
+
 function renderHome() {
   if (!me) return;
   const av = $('my-avatar');
@@ -608,6 +619,7 @@ function renderHome() {
     : `<span class="initials">${initials(me.name)}</span>`;
   $('my-name').textContent = me.name;
   $('my-meta').textContent = `Joined ${fmtDate(me.createdAt)}`;
+  renderReppin($('my-reppin'), me);
   $('my-belt').innerHTML = beltBadgeHtml(me);
   const nb = nextBelt(me.gamesPlayed);
   $('my-next-belt').innerHTML = nb
@@ -1458,37 +1470,14 @@ async function saveAwardSetting(scope, checkbox) {
   renderAwardSettings();
 }
 
-function renderNewCrewAwardsOption() {
-  // The checkbox stays visible for BOTH kinds; only its wording follows the
-  // selected type.
-  const kind = newCrewKind;
-  const option = $('new-crew-awards-option');
-  if (option) option.classList.remove('hidden');
-  const label = $('new-crew-awards-label');
-  if (label) label.textContent = kind === 'sesh' ? 'Show awards for this sesh' : 'Show daily awards for this crew';
-}
-
-/* Add a crew / Add a sesh on the crew menu (Larry, Dec 11, 2026).
-   Add a crew: start a regular crew, or join one with a code. Add a
-   sesh: plan a scheduled sign-up, or start a Quick Pickle Sesh right
-   now — neither sesh option is lost. */
-function openAddCrewSesh(kind) {
-  newCrewKind = kind;
-  const isSesh = kind === 'sesh';
+/* Add a crew on the crew menu (Larry, Dec 11, 2026): crews are where
+   you curate your pickleball friends, so this panel only starts or
+   joins a standing crew. Add a sesh goes straight to the one Create
+   a sesh flow — the organized games live there. */
+function openAddCrew() {
   $('add-crew-sesh-panel').classList.remove('hidden');
-  $('add-sesh-plan').classList.toggle('hidden', !isSesh);
-  $('add-crew-join').classList.toggle('hidden', isSesh);
-  $('btn-add-crew').classList.toggle('primary', !isSesh);
-  $('btn-add-sesh').classList.toggle('primary', isSesh);
-  $('new-crew-title').textContent = isSesh
-    ? '⚡ Quick Pickle Sesh — one outing, then a final award breakdown'
-    : '👥 Regular crew — a standing group';
-  $('new-crew-name-label').textContent = isSesh ? 'Sesh name' : 'Crew name';
-  $('new-crew-name').placeholder = isSesh
-    ? 'e.g. Saturday morning (you can leave this blank)'
-    : 'e.g. Tuesday Night Crew';
+  $('btn-add-crew').classList.add('primary');
   $('create-crew-msg').textContent = '';
-  renderNewCrewAwardsOption();
 }
 
 /* Crew tab stacked top to bottom (Larry, Dec 10, 2026): SESHES FIRST
@@ -1577,19 +1566,12 @@ function selectedPlanFormat() {
   const picked = document.querySelector('input[name="plan-game-format"]:checked');
   return picked ? picked.value : 'open_play';
 }
-function updatePlanFormatPanel() {
-  const format = selectedPlanFormat();
-  const panel = $('plan-format-panel');
-  if (!panel) return;
-  panel.classList.toggle('hidden', format === 'open_play');
-  const note = $('plan-format-note');
-  if (note) {
-    note.textContent = format === 'king_of_court'
-      ? 'Round 1 is random, then wins and losses move people up and down. Matchups don’t use PPI — every game still moves everyone’s PPI.'
-      : format === 'popcorn'
-        ? 'A fresh random draw every round. Matchups don’t use PPI — every game still moves everyone’s PPI.'
-        : 'The rotation spreads partners, opponents and sit-outs out. Matchups don’t use PPI — every game still moves everyone’s PPI.';
-  }
+function formatNoteText(format) {
+  return format === 'king_of_court'
+    ? 'Round 1 is random, then wins and losses move people up and down. Matchups don’t use PPI — every game still moves everyone’s PPI.'
+    : format === 'popcorn'
+      ? 'A fresh random draw every round. Matchups don’t use PPI — every game still moves everyone’s PPI.'
+      : 'The rotation spreads partners, opponents and sit-outs out. Matchups don’t use PPI — every game still moves everyone’s PPI.';
 }
 function fmtPpi(p) {
   const n = Number(p && (p.ppbr !== undefined ? p.ppbr : p.ppi !== undefined ? p.ppi : p.rating));
@@ -1618,7 +1600,21 @@ function ensureFormatRoster(fs, crew, mode) {
   if (mode === 'first') {
     for (const p of fs.confirmed || []) if (p) base.set(p.id, { player: p, selected: true });
     for (const a of fs.attendees || []) if (a && a.player) base.set(a.player.id, { player: a.player, selected: a.active !== false });
+    /* A crew sesh (Larry, Dec 11, 2026): people already in the sesh —
+       its roster and the organizer — start checked, and the rest of
+       the crew is listed UNchecked, ready to tap who's here. Nobody
+       is put in a game just for being in the crew. */
+    if (crewDetail && crewDetail.crew.id === crew.id) {
+      for (const p of crewDetail.roster || []) if (p) base.set(p.id, { player: p, selected: true });
+    }
+    if (fs.organizerId && base.has(fs.organizerId)) base.get(fs.organizerId).selected = true;
+    else if (me && fs.organizerId === me.id) base.set(me.id, { player: me, selected: true });
+    for (const p of (fs.sourceCrew && fs.sourceCrew.members) || []) {
+      if (p && !base.has(p.id)) base.set(p.id, { player: p, selected: false });
+    }
   } else {
+    /* Later rounds stay uncluttered: the people actually playing,
+       plus walk-up search — the unchecked crew is not re-listed. */
     for (const a of fs.attendees || []) if (a && a.player) base.set(a.player.id, { player: a.player, selected: a.active !== false });
     if (!base.size) for (const p of fs.confirmed || []) if (p) base.set(p.id, { player: p, selected: true });
   }
@@ -1661,14 +1657,18 @@ function formatRosterHtml(fs, crew, mode, nextRoundNo) {
   return `<div class="card fmt-card">
     <h2>${mode === 'first' ? 'Who’s here?' : `Who’s in for Round ${esc(nextRoundNo)}?`}</h2>
     <p class="muted small">${mode === 'first'
-      ? 'Confirmed players are already checked. Uncheck no-shows, or add a walk-up who has a PPI card.'
+      ? (fs.sourceCrew
+          ? `${esc(fs.sourceCrew.name)} is listed below — tap who’s here. Anyone already in the sesh is checked; search below to add someone else who has a PPI card.`
+          : fs.isQuick
+            ? 'Everyone in this sesh is already checked. Search below to add anyone here who has a PPI card.'
+            : 'Confirmed players are already checked. Uncheck no-shows, or add a walk-up who has a PPI card.')
       : 'Add late arrivals or uncheck anyone heading out. Games already played never change.'}</p>
     <div class="fmt-check-list">
       ${state.players.length ? state.players.map(p => `<label class="fmt-check-row">
         <input type="checkbox" data-format-player="${esc(p.id)}"${state.selected.has(p.id) ? ' checked' : ''}>
-        ${fmtPlayerHtml(p)}</label>`).join('') : '<p class="muted">Nobody is confirmed yet — add a walk-up below.</p>'}
+        ${fmtPlayerHtml(p)}</label>`).join('') : (fs.isQuick ? '<p class="muted">Just you so far — add the players here below.</p>' : '<p class="muted">Nobody is confirmed yet — add a walk-up below.</p>')}
     </div>
-    <label class="fmt-walkup-label">Add a walk-up
+    <label class="fmt-walkup-label">${fs.isQuick && mode === 'first' ? 'Add a player who’s here' : 'Add a walk-up'}
       <input id="format-walkup-query" type="text" placeholder="Start typing a name…" autocomplete="off">
     </label>
     <div id="format-walkup-results"></div>
@@ -2022,6 +2022,78 @@ function renderSesh() {
   $('btn-remove-sesh').classList.toggle('hidden', !ended);
 }
 
+/* Open-play crew sesh: the crew is right there in Quick Add — tap a
+   name to put them in the sesh, no searching for your own regulars.
+   (Format seshes get the same crew as the who's-here checklist.) */
+function renderSourceCrewAdd() {
+  const box = $('source-crew-add');
+  if (!box) return;
+  const crew = currentCrew();
+  const source = crewDetail && crew && crewDetail.crew.id === crew.id ? crewDetail.sourceCrew : null;
+  const inSesh = new Set(((crewDetail && crewDetail.roster) || []).map(x => x.id));
+  const rest = ((source && source.members) || []).filter(x => x && !inSesh.has(x.id));
+  if (!crew || !crewDetail || crew.kind !== 'sesh' || crew.isOver || crewDetail.formatSesh || !source || !rest.length) {
+    box.classList.add('hidden'); box.innerHTML = ''; return;
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = `<h3>From ${esc(source.name)} — tap who's here</h3>
+    <div class="crew-add-chips">${rest.map(x =>
+      `<button class="crew-add-chip" type="button" data-source-crew-add="${esc(x.id)}">${fmtAvatar(x)}<span>+ ${esc(x.name || 'Player')}</span></button>`).join('')}</div>`;
+  box.querySelectorAll('[data-source-crew-add]').forEach(btn => btn.addEventListener('click', async () => {
+    const player = rest.find(x => String(x.id) === btn.dataset.sourceCrewAdd);
+    if (!player) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/crews/${crew.id}/add-member`, { method: 'POST', body: { playerId: me.id, memberId: player.id } });
+      await refreshAll(); // chip gone, player on the sesh roster
+      $('ms-msg').textContent = `${player.name} is in the sesh.`;
+    } catch (e) { $('ms-msg').textContent = e.message; btn.disabled = false; }
+  }));
+}
+
+/* Rep this crew on my card — regular crews only, three max. The
+   server is the referee; the full-card note here just says it first. */
+function renderCrewRep() {
+  const wrap = $('crew-rep-wrap');
+  const crew = currentCrew();
+  if (!wrap || !crew || !crewDetail || crewDetail.crew.id !== crew.id || crew.kind === 'sesh') {
+    if (wrap) wrap.classList.add('hidden');
+    return;
+  }
+  const repped = (me && me.reppedCrews) || [];
+  const on = repped.some(c => c.id === crew.id);
+  wrap.classList.remove('hidden');
+  const box = $('crew-rep');
+  box.checked = on;
+  box.disabled = false;
+  $('crew-rep-label').textContent = `Rep this crew on my card (${repped.length}/3)`;
+  $('crew-rep-msg').textContent = !on && repped.length >= 3
+    ? 'Your card already reps 3 crews — unselect one first, then rep this one.'
+    : (on ? 'Showing under Crews Reppin on your player card.' : 'Up to three crews show under Crews Reppin on your player card.');
+}
+
+async function saveCrewRep(checkbox) {
+  const crew = currentCrew();
+  if (!crew) return;
+  const wanted = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    const data = await api(`/api/crews/${crew.id}/rep`, {
+      method: 'POST', body: { playerId: me.id, repped: wanted },
+    });
+    me = data.player;
+    if (data.crews) myCrews = data.crews;
+    renderHome(); // the card behind this page is already right
+  } catch (e) {
+    toast(e.message);
+    $('crew-rep-msg').textContent = e.message;
+    checkbox.checked = !wanted;
+    checkbox.disabled = false;
+    return;
+  }
+  renderCrewRep();
+}
+
 function renderCrew() {
   const mq = $('ms-query'); if (mq) { mq.value = ''; $('ms-results').innerHTML = ''; $('ms-msg').textContent = ''; }
   renderMyCrews();
@@ -2032,6 +2104,9 @@ function renderCrew() {
     $('invite-crew-name').textContent = 'a crew';
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet — add one from the crew menu.</p>';
     $('activity').innerHTML = '';
+    $('btn-create-crew-sesh').classList.add('hidden');
+    renderCrewRep();
+    renderSourceCrewAdd();
     renderFormatSesh();
     renderSesh();
     renderSurge();
@@ -2048,10 +2123,16 @@ function renderCrew() {
   $('crew-detail-meta').textContent =
     `${crewDetail.roster.length} player${crewDetail.roster.length === 1 ? '' : 's'}` +
     (crew.kind === 'sesh' ? (crew.isOver ? ' • over • final stats' : ' • live') : '') +
+    ((crewDetail.sourceCrew && crewDetail.sourceCrew.name) || crew.sourceCrewName
+      ? ` • part of ${(crewDetail.sourceCrew && crewDetail.sourceCrew.name) || crew.sourceCrewName}` : '') +
     (crew.createdBy === (me && me.id) ? ' • you started it' : '') +
     ` • join code ${crew.joinCode}`;
   $('btn-log-this-crew').classList.toggle('hidden',
     !!crewDetail.formatSesh || (crew.kind === 'sesh' && crew.seshStatus !== 'live'));
+  // A standing crew's own door into Create a sesh, crew already picked.
+  $('btn-create-crew-sesh').classList.toggle('hidden', crew.kind === 'sesh');
+  renderCrewRep();
+  renderSourceCrewAdd();
   renderFormatSesh();
   renderSesh();
   renderSurge();
@@ -2121,6 +2202,7 @@ function renderPlayerView(p, games, crews) {
     : `<span class="initials">${initials(p.name)}</span>`;
   $('pv-name').textContent = p.name;
   $('pv-meta').textContent = `Joined ${fmtDate(p.createdAt)}`;
+  renderReppin($('pv-reppin'), p);
   $('pv-belt').innerHTML = beltBadgeHtml(p);
   $('pv-ppbr').textContent = fmt(p.ppbr);
   $('pv-dupr').textContent = fmt(p.officialDupr);
@@ -2394,7 +2476,7 @@ async function shareUrlOnly(url) {
 }
 
 /* ================= SCHEDULED SESH SIGN-UP =================
- * Plan a sesh, share /sesh/:token, first come first served with a
+ * Create a sesh for later, share /sesh/:token, first come first served with a
  * waitlist. Spots are REAL-TIME: every open fetches fresh, the open
  * session view polls every 10s and refreshes on focus/visibility, and
  * polling stops the moment the view is left (see switchView). A poll
@@ -2524,40 +2606,187 @@ function renderUpcoming() {
     b.addEventListener('click', () => openSession(b.dataset.seshToken, 'home')));
 }
 
-/* ---- Plan a sesh ---- */
-function openPlan(fromView = 'home') {
-  planBackView = fromView;
-  $('btn-plan-back').textContent = fromView === 'crew' ? '← Back to my crews' : '← Back to Home';
-  const crewSel = $('plan-crew');
-  const keep = crewSel.value;
-  crewSel.innerHTML = '<option value="">No crew — just a sesh</option>' +
-    myCrews.filter(c => c.kind !== 'sesh')
-      .map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  if (keep) crewSel.value = keep;
-  if (!$('plan-date').value) {
-    const d = new Date(); d.setDate(d.getDate() + 1); // tomorrow, local time
-    const pad = (n) => String(n).padStart(2, '0');
-    $('plan-date').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    $('plan-start').value = '05:00';
-    $('plan-end').value = '07:00';
-    $('plan-spots').value = '8';
-  }
+/* ---- Create a sesh: ONE door (Larry, Dec 11, 2026) ----
+   "Let's keep crews as the place to curate your pickleball friends
+   groups and make the sesh the organized game part." Wherever sesh
+   creation starts — Home, the crew menu, or a crew's own page — it is
+   this one flow: is it part of a crew, when, then the name, game type
+   and the rest below. Start now makes the live sesh; Plan for later
+   is the scheduled sign-up with its invite link. */
+function myRegularCrews() {
+  return myCrews.filter(c => c.kind !== 'sesh')
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+function seshChoice(name, fallback) {
+  const picked = document.querySelector(`input[name="${name}"]:checked`);
+  return picked ? picked.value : fallback;
+}
+function setSeshChoice(name, value) {
+  const radio = document.querySelector(`input[name="${name}"][value="${value}"]`);
+  if (radio) radio.checked = true;
+}
+
+function updateCreateSeshForm() {
+  const inCrew = seshChoice('sesh-in-crew', 'no') === 'yes';
+  const later = seshChoice('sesh-when', 'now') === 'later';
+  const format = selectedPlanFormat();
+  const crews = myRegularCrews();
+  $('sesh-crew-wrap').classList.toggle('hidden', !inCrew);
+  $('sesh-crew-label').classList.toggle('hidden', !crews.length);
+  $('sesh-crew-none').classList.toggle('hidden', !!crews.length);
+  $('sesh-crew-help').textContent = !crews.length ? '' : later
+    ? 'Everyone in the crew sees this sesh — first come, first in. Anyone outside the crew who joins the sesh is added to the crew too.'
+    : 'Only you start in the sesh — your crew is listed ready to tap who’s here. Anyone outside the crew who joins the sesh is added to the crew too.';
+  $('sesh-later-fields').classList.toggle('hidden', !later);
+  /* One Courts input, never two: a format always needs it, and so
+     does a planned sesh (the invite shows it) even for Open Play.
+     Rounds and the podium belong to formats only. */
+  $('plan-format-panel').classList.toggle('hidden', !later && format === 'open_play');
+  $('plan-rounds-wrap').classList.toggle('hidden', format === 'open_play');
+  $('plan-format-extra').classList.toggle('hidden', format === 'open_play');
+  $('plan-format-note').textContent = formatNoteText(format);
+  $('btn-create-session').textContent = later ? 'Create sesh & get invite link' : 'Start sesh';
+}
+
+function resetCreateSeshForm(crewId = null) {
+  const crews = myRegularCrews();
+  $('plan-crew').innerHTML = '<option value="">Pick a crew…</option>' +
+    crews.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  const prefill = crewId && crews.some(c => c.id === crewId) ? crewId : null;
+  setSeshChoice('sesh-in-crew', prefill ? 'yes' : 'no');
+  $('plan-crew').value = prefill ? String(prefill) : '';
+  setSeshChoice('sesh-when', 'now');
+  for (const id of ['plan-title', 'plan-location', 'plan-note']) $(id).value = '';
+  const d = new Date(); d.setDate(d.getDate() + 1); // tomorrow, local time
+  const pad = (n) => String(n).padStart(2, '0');
+  $('plan-date').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  $('plan-start').value = '05:00';
+  $('plan-end').value = '07:00';
+  $('plan-spots').value = '8';
+  $('plan-courts').value = 'no';
+  $('plan-court-count').value = '2';
+  $('plan-rounds-target').value = '6';
+  $('plan-show-podium').checked = true;
+  $('sesh-show-awards').checked = true;
+  setSeshChoice('plan-game-format', 'open_play');
   $('plan-error').classList.add('hidden');
-  updatePlanFormatPanel();
+  updateCreateSeshForm();
+}
+
+/* fromView: 'home' | 'crew'; crewId prefills Yes + that crew (a crew
+   page's own button) and sends Back straight to that crew's page. */
+function openCreateSesh(fromView = 'home', crewId = null) {
+  seshBackView = fromView;
+  seshBackCrewId = crewId;
+  const crew = crewId ? myCrews.find(c => c.id === crewId) : null;
+  $('btn-plan-back').textContent = crew ? `← Back to ${crew.name}`
+    : fromView === 'crew' ? '← Back to my crews' : '← Back to Home';
+  resetCreateSeshForm(crewId); // fresh every time, crew prefilled when asked
   switchView('plan');
 }
 
-async function createSession() {
+function backFromCreateSesh() {
+  if (seshBackCrewId && currentCrew() && currentCrew().id === seshBackCrewId && crewDetail) {
+    crewScreen = 'detail';
+    switchView('crew', { keepCrewScreen: true }); // back to that crew's own page
+    return;
+  }
+  switchView(seshBackView);
+}
+
+function createSeshFail(msg) {
   const err = $('plan-error');
-  const fail = (msg) => { err.textContent = msg; err.classList.remove('hidden'); };
-  err.classList.add('hidden');
+  err.textContent = msg;
+  err.classList.remove('hidden');
+  err.scrollIntoView({ block: 'center' });
+}
+
+/* The crew answer, checked once for both paths: Yes needs a crew the
+   user is actually in (the server checks membership again). */
+function selectedSeshCrewId() {
+  if (seshChoice('sesh-in-crew', 'no') !== 'yes') return { ok: true, crewId: null };
+  if (!myRegularCrews().length) {
+    createSeshFail('You’re not in a crew yet — pick No and create the sesh on its own.');
+    return { ok: false };
+  }
+  const crewId = $('plan-crew').value ? Number($('plan-crew').value) : null;
+  if (!crewId) {
+    createSeshFail('Pick which crew this sesh is part of.');
+    return { ok: false };
+  }
+  return { ok: true, crewId };
+}
+
+/* Game type + courts/rounds/podium, validated the same way now and
+   later. Courts is on screen (and checked) for a planned sesh or any
+   format; starting Open Play now needs no court count. */
+function seshFormatFields(later) {
+  const gameFormat = selectedPlanFormat();
+  const courtCount = Number($('plan-court-count').value);
+  const roundsTarget = Number($('plan-rounds-target').value);
+  if ((later || gameFormat !== 'open_play') &&
+      (!Number.isInteger(courtCount) || courtCount < 1 || courtCount > 16)) {
+    createSeshFail('Courts needs to be a whole number from 1 to 16.'); return null;
+  }
+  if (gameFormat === 'king_of_court' && courtCount < 2) {
+    createSeshFail('King of the Court needs at least 2 courts.'); return null;
+  }
+  if (gameFormat !== 'open_play' && (!Number.isInteger(roundsTarget) || roundsTarget < 1 || roundsTarget > 20)) {
+    createSeshFail('Rounds needs to be a whole number from 1 to 20.'); return null;
+  }
+  return {
+    gameFormat,
+    courtCount: later || gameFormat !== 'open_play' ? courtCount : 2,
+    roundsTarget: gameFormat === 'open_play' ? 6 : roundsTarget,
+    showPodium: gameFormat !== 'open_play' && $('plan-show-podium').checked,
+    showAwards: $('sesh-show-awards').checked,
+  };
+}
+
+async function submitCreateSesh() {
+  $('plan-error').classList.add('hidden');
+  const picked = selectedSeshCrewId();
+  if (!picked.ok) return;
+  if (seshChoice('sesh-when', 'now') === 'later') return createSession(picked.crewId);
+  return createImmediateSesh(picked.crewId);
+}
+
+async function createImmediateSesh(crewId) {
+  const fields = seshFormatFields(false);
+  if (!fields) return;
+  const btn = $('btn-create-session');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/crews', {
+      method: 'POST',
+      body: {
+        playerId: me.id,
+        kind: 'sesh',
+        crewId,
+        name: $('plan-title').value.trim(),
+        ...fields,
+      },
+    });
+    myCrews = data.crews;
+    resetCreateSeshForm();
+    toast(fields.gameFormat !== 'open_play'
+      ? `Sesh started — "${data.crew.name}" is live. Tap who's here and start Round 1.`
+      : crewId
+        ? `Sesh started — "${data.crew.name}" is live. Tap who's here and start logging.`
+        : `Sesh started — "${data.crew.name}" is live. Share its join code (${data.crew.joinCode}) with your group and start logging.`);
+    // Straight to the sesh's own page: a format lands on who's here,
+    // Open Play on the sesh page with the crew ready to tap in.
+    if (await openCrewDetail(data.crew.id)) switchView('crew', { keepCrewScreen: true });
+    else switchView('crew');
+  } catch (e) { createSeshFail(e.message); }
+  finally { btn.disabled = false; }
+}
+
+async function createSession(crewId) {
+  const fail = createSeshFail;
   const date = $('plan-date').value, start = $('plan-start').value, end = $('plan-end').value;
   const location = $('plan-location').value.trim();
   const spots = Number($('plan-spots').value);
-  const courtCount = Number($('plan-court-count').value);
-  const gameFormat = selectedPlanFormat();
-  const roundsTarget = Number($('plan-rounds-target').value);
-  const showPodium = gameFormat !== 'open_play' && $('plan-show-podium').checked;
   if (!date || !start || !end) return fail('Pick a date and a start and end time.');
   if (!location) return fail('Where are you playing? Add a location.');
   // Date + time are the creator's local wall clock; this converts to UTC.
@@ -2567,9 +2796,8 @@ async function createSession() {
   if (endsAt <= startsAt) return fail('The end time needs to be after the start time.');
   if (startsAt.getTime() <= Date.now()) return fail('That start time has already passed — pick a time in the future.');
   if (!Number.isInteger(spots) || spots < 2 || spots > 64) return fail('Spots needs to be a whole number from 2 to 64.');
-  if (!Number.isInteger(courtCount) || courtCount < 1 || courtCount > 16) return fail('Courts needs to be a whole number from 1 to 16.');
-  if (gameFormat === 'king_of_court' && courtCount < 2) return fail('King of the Court needs at least 2 courts.');
-  if (gameFormat !== 'open_play' && (!Number.isInteger(roundsTarget) || roundsTarget < 1 || roundsTarget > 20)) return fail('Rounds needs to be a whole number from 1 to 20.');
+  const fields = seshFormatFields(true);
+  if (!fields) return;
   const btn = $('btn-create-session');
   btn.disabled = true;
   try {
@@ -2585,21 +2813,14 @@ async function createSession() {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         spots,
         courtsReserved: $('plan-courts').value === 'yes',
-        courtCount,
-        gameFormat,
-        roundsTarget: gameFormat === 'open_play' ? 6 : roundsTarget,
-        showPodium,
-        crewId: $('plan-crew').value ? Number($('plan-crew').value) : null,
+        ...fields,
+        crewId,
       },
     });
-    for (const id of ['plan-title', 'plan-date', 'plan-location', 'plan-note']) $(id).value = '';
-    $('plan-courts').value = 'no'; $('plan-crew').value = '';
-    $('plan-court-count').value = '2'; $('plan-rounds-target').value = '6'; $('plan-show-podium').checked = true;
-    document.querySelector('input[name="plan-game-format"][value="open_play"]').checked = true;
-    updatePlanFormatPanel();
+    resetCreateSeshForm();
     await loadMySessions(); renderUpcoming();
     toast('Sesh created — share the invite link!');
-    sessionBackView = planBackView;
+    sessionBackView = seshBackView;
     displaySession(d.session);
   } catch (e) { fail(e.message); }
   finally { btn.disabled = false; }
@@ -2719,6 +2940,12 @@ function renderSession() {
     }
   }
 
+  /* An outsider who accepts a crew sesh joins the crew too (Larry,
+     Dec 11, 2026) — say so plainly right under the RSVP, before the
+     tap. Members (invitedCrewMember) and the organizer don't need it. */
+  const crewJoinNote = (!cancelled && !ended && s.crew && !s.invitedCrewMember && !s.isOrganizer)
+    ? `<p class="sess-crew-note">This sesh is part of ${esc(s.crew.name)}. Joining it — waitlist too — also adds you to that crew.</p>` : '';
+
   const sessFormat = s.gameFormat || 'open_play';
   const formatDetails = `
     <div class="sess-detail"><span class="label">Game format</span>
@@ -2774,6 +3001,7 @@ function renderSession() {
     ${me ? `<button class="btn sess-back" type="button" data-sess="home">${sessionBackView === 'crew' ? '← Back to my crews' : '← Home'}</button>` : ''}
     <div class="card sess-card">
       ${rsvp}
+      ${crewJoinNote}
       ${banner}
       <div class="sess-eyebrow">${esc(eyebrow)}</div>
       <div class="sess-title${banner ? ' smaller' : ''}">${esc(sessTitle(s))}</div>
@@ -2987,13 +3215,12 @@ async function peSave() {
 function wireEvents() {
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
 
-  // Scheduled sesh sign-up
-  $('btn-plan-sesh').addEventListener('click', () => openPlan('home'));
-  $('btn-plan-sesh-crews').addEventListener('click', () => openPlan('crew'));
-  $('btn-plan-back').addEventListener('click', () => switchView(planBackView));
-  $('btn-create-session').addEventListener('click', createSession);
-  document.querySelectorAll('input[name="plan-game-format"]').forEach(r =>
-    r.addEventListener('change', updatePlanFormatPanel));
+  // Create a sesh — one flow, wherever it starts
+  $('btn-plan-sesh').addEventListener('click', () => openCreateSesh('home'));
+  $('btn-plan-back').addEventListener('click', backFromCreateSesh);
+  $('btn-create-session').addEventListener('click', submitCreateSesh);
+  document.querySelectorAll('input[name="sesh-in-crew"], input[name="sesh-when"], input[name="plan-game-format"]')
+    .forEach(r => r.addEventListener('change', updateCreateSeshForm));
   $('session-modal-no').addEventListener('click', () => {
     pendingSessionAction = null;
     $('session-modal').classList.add('hidden');
@@ -3266,9 +3493,12 @@ function wireEvents() {
     shareUrlOnly(joinUrl(crew.joinCode));
   });
 
-  renderNewCrewAwardsOption();
-  $('btn-add-crew').addEventListener('click', () => openAddCrewSesh('crew'));
-  $('btn-add-sesh').addEventListener('click', () => openAddCrewSesh('sesh'));
+  $('btn-add-crew').addEventListener('click', openAddCrew);
+  $('btn-add-sesh').addEventListener('click', () => openCreateSesh('crew')); // straight there, no in-menu form
+  $('btn-create-crew-sesh').addEventListener('click', () => {
+    const crew = currentCrew();
+    if (crew && crew.kind !== 'sesh') openCreateSesh('crew', crew.id);
+  });
   $('btn-crew-menu-back').addEventListener('click', backToCrewMenu);
   $('btn-log-this-crew').addEventListener('click', async () => {
     const crew = currentCrew(); if (!crew) return;
@@ -3284,26 +3514,27 @@ function wireEvents() {
       await openCrewDetail(id); // land on the crew you just joined
     }
   });
+  $('crew-rep').addEventListener('change', (e) => saveCrewRep(e.target));
   $('my-show-awards').addEventListener('change', (e) => saveAwardSetting('mine', e.target));
   $('crew-show-awards').addEventListener('change', (e) => saveAwardSetting('crew', e.target));
 
   $('btn-create-crew').addEventListener('click', async () => {
+    // Standing crews only — seshes are created in the one Create a
+    // sesh flow.
     const msg = $('create-crew-msg');
     msg.textContent = '';
-    const kind = newCrewKind;
     try {
       const data = await api('/api/crews', {
         method: 'POST',
-        body: { playerId: me.id, name: $('new-crew-name').value, kind, showAwards: $('new-crew-show-awards').checked },
+        body: { playerId: me.id, name: $('new-crew-name').value, kind: 'crew',
+          showAwards: $('new-crew-show-awards').checked },
       });
       myCrews = data.crews;
       $('new-crew-name').value = '';
       $('new-crew-show-awards').checked = true;
-      msg.textContent = kind === 'sesh'
-        ? `Sesh started — "${data.crew.name}" is live. Share its join code (${data.crew.joinCode}) with your group and start logging.`
-        : `Crew created — "${data.crew.name}" is live. Share its join code (${data.crew.joinCode}) to bring your group in.`;
+      msg.textContent = `Crew created — "${data.crew.name}" is live. Share its join code (${data.crew.joinCode}) to bring your group in.`;
       toast(msg.textContent);
-      await openCrewDetail(data.crew.id); // straight to the new crew's / sesh's own page
+      await openCrewDetail(data.crew.id); // straight to the new crew's own page
     } catch (e) { msg.textContent = e.message; }
   });
 

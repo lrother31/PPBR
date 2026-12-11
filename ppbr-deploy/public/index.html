@@ -109,6 +109,7 @@
         </div>
         <div id="my-belt" class="belt-badge" title="What do the belts mean?"></div>
       </div>
+      <div id="my-reppin" class="reppin hidden"></div>
       <div class="rating-row">
         <div class="rating-box">
           <div class="rating-label">My PPI</div>
@@ -148,10 +149,10 @@
 
     <div class="card plan-teaser">
       <div>
-        <h2 style="margin-bottom:2px">📅 Plan a sesh</h2>
-        <p class="muted small" style="margin:0">Set the time and courts, share one link, and watch the spots fill up.</p>
+        <h2 style="margin-bottom:2px">⚡ Create a sesh</h2>
+        <p class="muted small" style="margin:0">Start one now or plan it for later — open play or a game format.</p>
       </div>
-      <button id="btn-plan-sesh" class="btn primary" type="button">Plan a sesh</button>
+      <button id="btn-plan-sesh" class="btn primary" type="button">Create a sesh</button>
     </div>
 
     <div class="card">
@@ -292,6 +293,7 @@
         </div>
         <div id="pv-belt" class="belt-badge" title="What do the belts mean?"></div>
       </div>
+      <div id="pv-reppin" class="reppin hidden"></div>
       <div class="rating-row">
         <div class="rating-box">
           <div class="rating-label">PPI</div>
@@ -429,18 +431,13 @@
         <button id="btn-add-sesh" class="btn" type="button">⚡ Add a sesh</button>
       </div>
       <div id="add-crew-sesh-panel" class="hidden">
-        <div id="add-sesh-plan" class="hidden">
-          <h3 style="margin:14px 0 6px">📅 Plan a sesh</h3>
-          <p class="muted small" style="margin-top:0">Set the time and courts, share one link, and watch the spots fill up.</p>
-          <button id="btn-plan-sesh-crews" class="btn primary" type="button">Plan a sesh</button>
-          <hr>
-        </div>
-        <h3 id="new-crew-title" style="margin:14px 0 6px">👥 Regular crew — a standing group</h3>
-        <label><span id="new-crew-name-label">Crew name</span><input id="new-crew-name" type="text" placeholder="e.g. Tuesday Night Crew" maxlength="48"></label>
+        <h3 id="new-crew-title" style="margin:14px 0 6px">👥 Regular crew — your pickleball friends</h3>
+        <p class="muted small" style="margin-top:0">A standing group you keep together here. Seshes are where the organized games happen.</p>
+        <label><span id="new-crew-name-label">Crew name</span> <span class="hint">(18 characters max)</span><input id="new-crew-name" type="text" placeholder="e.g. Tuesday Night Crew" maxlength="18"></label>
         <label id="new-crew-awards-option" class="kind-option"><input id="new-crew-show-awards" type="checkbox" checked> <span id="new-crew-awards-label">Show daily awards for this crew</span> <span class="hint">(you can change this later; games still count either way)</span></label>
-        <button id="btn-create-crew" class="btn primary">Create</button>
+        <button id="btn-create-crew" class="btn primary">Create crew</button>
         <p id="create-crew-msg" class="muted small"></p>
-        <p class="muted small">Anyone with a player card can start one. You get a join code and QR to share — and your one PPI follows you into every crew and sesh.</p>
+        <p class="muted small">Anyone with a player card can start a crew. You get a join code and QR to share — and your one PPI follows you into every crew and sesh.</p>
         <div id="add-crew-join">
           <hr>
           <h3 style="margin:0 0 6px">Join a crew with a code</h3>
@@ -463,6 +460,11 @@
       <h1 id="crew-detail-name"></h1>
       <p id="crew-detail-meta" class="muted small" style="margin:0"></p>
       <button id="btn-log-this-crew" class="btn primary" type="button">➕ Log a game</button>
+      <button id="btn-create-crew-sesh" class="btn hidden" type="button">⚡ Create a sesh for this crew</button>
+      <div id="crew-rep-wrap" class="crew-rep hidden">
+        <label class="kind-option"><input id="crew-rep" type="checkbox"> <span id="crew-rep-label">Rep this crew on my card</span></label>
+        <p id="crew-rep-msg" class="muted small"></p>
+      </div>
     </div>
 
     <div id="format-sesh-card" class="hidden"></div>
@@ -470,6 +472,7 @@
     <div class="card" id="quick-add-card">
       <h2>⚡ Quick Add</h2>
       <p class="muted small">Add an existing PPI player to your crew — start typing a name and anyone with a PPI card shows up, even if they're not in a crew yet. Tap Add and they're in this crew. No phone number needed, they already have a card.</p>
+      <div id="source-crew-add" class="hidden"></div>
       <label>Search by name <input id="ms-query" type="text" placeholder="Start typing a name…" autocomplete="off"></label>
       <div id="ms-results"></div>
       <p id="ms-msg" class="muted small"></p>
@@ -608,47 +611,74 @@
       <p id="dir-msg" class="muted small"></p>
     </div>
   </section>
-  <!-- ======================= PLAN A SESH (scheduled sign-up) ======================= -->
+  <!-- ======================= CREATE A SESH (one door, Larry Dec 11, 2026) =======================
+       Crews curate your pickleball friends; a sesh is the organized
+       games. One flow wherever it starts: part of a crew? when? then
+       the name, game type and the rest below. -->
   <section id="view-plan" class="view hidden">
     <button id="btn-plan-back" class="btn" type="button">← Back to Home</button>
     <div class="card" style="margin-top:10px">
-      <h1>📅 Plan a sesh</h1>
-      <p class="muted">Pick a time, share the invite link, and your crew grabs spots first come, first served. You're in automatically as the organizer.</p>
-      <label>Title <span class="hint">(optional)</span>
-        <input id="plan-title" type="text" placeholder="e.g. Thursday 5 AM" maxlength="60">
-      </label>
-      <label>Date
-        <input id="plan-date" type="date">
-      </label>
-      <div class="plan-time-row">
-        <label>Starts
-          <input id="plan-start" type="time">
+      <h1>⚡ Create a sesh</h1>
+      <p class="muted">Start one now or plan it for later. You're in automatically as the organizer.</p>
+
+      <fieldset class="sesh-choice">
+        <legend>Is this sesh part of a crew?</legend>
+        <div class="segmented">
+          <label><input type="radio" name="sesh-in-crew" value="no" checked><span>No</span></label>
+          <label><input type="radio" name="sesh-in-crew" value="yes"><span>Yes</span></label>
+        </div>
+      </fieldset>
+      <div id="sesh-crew-wrap" class="hidden">
+        <label id="sesh-crew-label">Which crew?
+          <select id="plan-crew"></select>
         </label>
-        <label>Ends
-          <input id="plan-end" type="time">
+        <p id="sesh-crew-none" class="muted small hidden">You're not in a crew yet — no problem. Pick No and create the sesh on its own, or add a crew first from the Crew tab.</p>
+        <p id="sesh-crew-help" class="muted small plan-help"></p>
+      </div>
+
+      <fieldset class="sesh-choice">
+        <legend>When?</legend>
+        <div class="segmented">
+          <label><input type="radio" name="sesh-when" value="now" checked><span>⚡ Start now</span></label>
+          <label><input type="radio" name="sesh-when" value="later"><span>📅 Plan for later</span></label>
+        </div>
+      </fieldset>
+
+      <div id="sesh-later-fields" class="hidden">
+        <p class="muted small" style="margin:2px 0 0">Pick a time and share the invite link — spots are first come, first served.</p>
+        <label>Date
+          <input id="plan-date" type="date">
+        </label>
+        <div class="plan-time-row">
+          <label>Starts
+            <input id="plan-start" type="time">
+          </label>
+          <label>Ends
+            <input id="plan-end" type="time">
+          </label>
+        </div>
+        <label>Location
+          <input id="plan-location" type="text" placeholder="e.g. Life Time – Ocotillo" maxlength="80">
+        </label>
+        <div class="plan-time-row">
+          <label>Spots
+            <input id="plan-spots" type="number" min="2" max="64" step="1" inputmode="numeric" value="8">
+          </label>
+          <label>Courts reserved?
+            <select id="plan-courts">
+              <option value="no">No</option>
+              <option value="yes">Yes</option>
+            </select>
+          </label>
+        </div>
+        <label>Note <span class="hint">(optional)</span>
+          <textarea id="plan-note" rows="3" maxlength="280" placeholder="e.g. Courts 3 and 4. Bring balls!"></textarea>
         </label>
       </div>
-      <label>Location
-        <input id="plan-location" type="text" placeholder="e.g. Life Time – Ocotillo" maxlength="80">
+
+      <label>Sesh name <span class="hint">(optional)</span>
+        <input id="plan-title" type="text" placeholder="e.g. Thursday 5 AM — or leave it blank" maxlength="48">
       </label>
-      <div class="plan-time-row">
-        <label>Spots
-          <input id="plan-spots" type="number" min="2" max="64" step="1" inputmode="numeric" value="8">
-        </label>
-        <label>Courts
-          <input id="plan-court-count" type="number" min="1" max="16" step="1" inputmode="numeric" value="2">
-        </label>
-      </div>
-      <label>Courts reserved?
-        <select id="plan-courts">
-          <option value="no">No</option>
-          <option value="yes">Yes</option>
-        </select>
-      </label>
-      <label>Invite a crew <span class="hint">(optional)</span>
-        <select id="plan-crew"></select>
-      </label>
-      <p class="muted small plan-help">Everyone in the crew sees this sesh — first come, first in. Someone with a forwarded invite link can still grab an open spot.</p>
 
       <fieldset class="format-picker">
         <legend>Game format</legend>
@@ -680,21 +710,28 @@
       </fieldset>
 
       <div id="plan-format-panel" class="format-plan-panel hidden">
-        <label>Rounds <span class="hint">(a target — you can stop early or keep going)</span>
-          <input id="plan-rounds-target" type="number" min="1" max="20" step="1" inputmode="numeric" value="6">
-        </label>
-        <label class="podium-toggle">
-          <span><strong>Show session podium</strong><small>After the sesh, show who took 1st, 2nd and 3rd.</small></span>
-          <input id="plan-show-podium" type="checkbox" checked>
-          <span class="toggle-track" aria-hidden="true"></span>
-        </label>
-        <p class="muted small" id="plan-format-note">Matchups don't use PPI. Every game still moves everyone's PPI.</p>
+        <div class="plan-time-row">
+          <label>Courts
+            <input id="plan-court-count" type="number" min="1" max="16" step="1" inputmode="numeric" value="2">
+          </label>
+          <label id="plan-rounds-wrap">Rounds <span class="hint">(a target)</span>
+            <input id="plan-rounds-target" type="number" min="1" max="20" step="1" inputmode="numeric" value="6">
+          </label>
+        </div>
+        <div id="plan-format-extra">
+          <p class="muted small plan-help">Rounds is only a target — you can stop early or keep going.</p>
+          <label class="podium-toggle">
+            <span><strong>Show session podium</strong><small>After the sesh, show who took 1st, 2nd and 3rd.</small></span>
+            <input id="plan-show-podium" type="checkbox" checked>
+            <span class="toggle-track" aria-hidden="true"></span>
+          </label>
+          <p class="muted small" id="plan-format-note">Matchups don't use PPI. Every game still moves everyone's PPI.</p>
+        </div>
       </div>
-      <label>Note <span class="hint">(optional)</span>
-        <textarea id="plan-note" rows="3" maxlength="280" placeholder="e.g. Courts 3 and 4. Bring balls!"></textarea>
-      </label>
+
+      <label class="kind-option" style="margin-top:14px"><input id="sesh-show-awards" type="checkbox" checked> Show awards for this sesh <span class="hint">(games still count either way)</span></label>
       <p id="plan-error" class="error hidden"></p>
-      <button id="btn-create-session" class="btn primary big" type="button">Create sesh &amp; get invite link</button>
+      <button id="btn-create-session" class="btn primary big" type="button">Start sesh</button>
     </div>
   </section>
 

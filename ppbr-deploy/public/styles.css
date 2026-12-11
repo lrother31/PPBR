@@ -157,6 +157,14 @@ button, .tile { touch-action: manipulation; }
   background: #fff; border-radius: 50%; padding: 2px; box-shadow: 0 1px 4px rgba(0,0,0,.3);
 }
 .my-name { font-size: 22px; font-weight: 800; }
+/* Crews Reppin (Larry, Dec 11, 2026): up to three regular crews under
+   the Joined date, as chips that wrap instead of squeezing the card. */
+.reppin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.reppin-label { font-size: 13px; font-weight: 800; color: var(--muted); }
+.reppin-chip { max-width: 100%; overflow-wrap: anywhere; padding: 4px 11px; border: 2px solid var(--green); border-radius: 999px; background: #f3fbf5; font-size: 13.5px; font-weight: 800; color: var(--green-dark); }
+.crew-rep { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e3ece5; }
+.crew-rep p { margin: 4px 0 0; }
+.crew-rep input[type="checkbox"] { width: 20px; height: 20px; vertical-align: -4px; accent-color: var(--green); }
 .rating-row { display: flex; gap: 12px; margin-top: 14px; }
 .rating-box { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #f2f7f3; border-radius: 12px; padding: 10px 6px; text-align: center; }
 .rating-label { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
@@ -497,7 +505,8 @@ button, .tile { touch-action: manipulation; }
   border: 2px solid #d8e2da; border-radius: 14px; background: #fff; cursor: pointer;
 }
 #view-plan .format-option:has(input:checked) { border-color: var(--green); background: #f0faf3; }
-#view-plan .format-option input[type="radio"], #view-plan .podium-toggle input[type="checkbox"] {
+#view-plan .format-option input[type="radio"], #view-plan .podium-toggle input[type="checkbox"],
+#view-plan .segmented input[type="radio"] {
   position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0;
 }
 .format-option-icon { font-size: 25px; line-height: 1; flex: none; width: 36px; height: 36px; display: grid; place-items: center; }
@@ -676,4 +685,32 @@ button:disabled { cursor: default; opacity: .55; }
   .place-1 .fmt-podium-avatars .fmt-avatar { width: 64px; height: 64px; }
   .fmt-podium-winners.tied .fmt-podium-avatars .fmt-avatar { width: 43px; height: 43px; }
   .place-1 .fmt-podium-winners.tied .fmt-podium-avatars .fmt-avatar { width: 49px; height: 49px; }
+}
+
+/* Create a sesh, one door (Larry, Dec 11, 2026): two plain questions
+   up top — part of a crew? when? — as big tap targets, options below. */
+.sesh-choice { border: 0; padding: 0; margin: 16px 0 0; min-width: 0; }
+.sesh-choice legend { font-weight: 700; font-size: 14px; padding: 0; margin-bottom: 8px; }
+.segmented { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; background: #e7efe9; border: 2px solid #d8e2da; border-radius: 13px; padding: 4px; }
+#view-plan .segmented label { position: relative; margin: 0; cursor: pointer; }
+.segmented label span { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 44px; padding: 8px 6px; border-radius: 9px; font-size: 15px; font-weight: 700; color: var(--muted); }
+.segmented label:has(input:checked) span { background: var(--green); color: #fff; }
+.segmented label:has(input:focus-visible) { outline: 3px solid #9bd8b2; outline-offset: 2px; border-radius: 9px; }
+#sesh-crew-wrap label { margin-top: 10px; }
+#sesh-crew-none { margin: 10px 0 0; line-height: 1.4; }
+.sess-crew-note { margin: 10px 1px 2px; color: var(--muted); font-size: 13.5px; line-height: 1.4; text-align: center; }
+
+/* Open-play crew sesh: tap crew members in, no searching for regulars. */
+#source-crew-add { margin: 4px 0 6px; }
+#source-crew-add h3 { margin: 8px 0 8px; font-size: 15px; }
+.crew-add-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.crew-add-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 5px 13px 5px 5px; border: 2px solid #d8e2da; border-radius: 999px; background: #f3fbf5; font: inherit; font-size: 14.5px; font-weight: 700; color: var(--ink); cursor: pointer; }
+.crew-add-chip .fmt-avatar { width: 30px; height: 30px; flex: none; }
+.crew-add-chip span { overflow-wrap: anywhere; }
+.crew-add-chip:disabled { opacity: .55; cursor: default; }
+/* The awards checkbox is a checkbox, not one of the plan form's
+   full-width text boxes above. */
+#view-plan .kind-option input[type="checkbox"] {
+  display: inline-block; width: 20px; height: 20px; margin: 0 6px 0 0; padding: 0;
+  -webkit-appearance: auto; appearance: auto; accent-color: var(--green); vertical-align: -4px;
 }
