@@ -379,6 +379,48 @@ CREATE INDEX IF NOT EXISTS idx_format_rounds_session ON format_rounds (session_i
 CREATE INDEX IF NOT EXISTS idx_format_matches_round ON format_matches (round_id, court_no);
 `);
 
+// --- Migration: Crews Reppin (Larry, Dec 11, 2026). A player card
+// shows up to three REGULAR crews under the Joined date — never a
+// sesh. The flag lives on the membership, so leaving a crew or the
+// crew being deleted takes it off the card with no extra bookkeeping.
+// One-time backfill when the column first appears: everyone's first
+// three regular crews, in the order they joined them (fewer if they
+// are in fewer). players.rep_choice_made flips the first time somebody
+// touches the toggle themselves; until then a trigger keeps the
+// default spirit for new cards and new joins — a regular crew joined
+// while repping fewer than three is repped automatically. Once a
+// choice is made nothing is ever auto-added or refilled, including
+// deliberately repping nobody. Leaving never silently refills from
+// crews already held either way. ---
+if (!db.prepare('PRAGMA table_info(players)').all().some(c => c.name === 'rep_choice_made')) {
+  db.exec('ALTER TABLE players ADD COLUMN rep_choice_made INTEGER NOT NULL DEFAULT 0');
+}
+if (!db.prepare('PRAGMA table_info(crew_members)').all().some(c => c.name === 'repped')) {
+  db.exec('ALTER TABLE crew_members ADD COLUMN repped INTEGER NOT NULL DEFAULT 0');
+  db.exec(`
+    UPDATE crew_members SET repped = 1
+    WHERE (crew_id, player_id) IN (
+      SELECT crew_id, player_id FROM (
+        SELECT m.crew_id, m.player_id,
+               ROW_NUMBER() OVER (PARTITION BY m.player_id
+                                  ORDER BY m.joined_at ASC, m.crew_id ASC) AS rn
+        FROM crew_members m JOIN crews c ON c.id = m.crew_id
+        WHERE COALESCE(c.kind, 'crew') = 'crew')
+      WHERE rn <= 3)`);
+}
+db.exec(`
+CREATE TRIGGER IF NOT EXISTS rep_new_crew_member
+AFTER INSERT ON crew_members
+WHEN (SELECT COALESCE(kind, 'crew') FROM crews WHERE id = NEW.crew_id) = 'crew'
+ AND (SELECT rep_choice_made FROM players WHERE id = NEW.player_id) = 0
+ AND (SELECT COUNT(*) FROM crew_members m JOIN crews c ON c.id = m.crew_id
+      WHERE m.player_id = NEW.player_id AND m.repped = 1
+        AND COALESCE(c.kind, 'crew') = 'crew') < 3
+BEGIN
+  UPDATE crew_members SET repped = 1
+  WHERE crew_id = NEW.crew_id AND player_id = NEW.player_id;
+END;`);
+
 // --- Seed: the one and only crew. Nothing else. ---
 const nowIso = () => new Date().toISOString();
 const seedCrew = db.prepare('SELECT id FROM crews WHERE join_code = ?').get('OCOTILLO-PPBR');
