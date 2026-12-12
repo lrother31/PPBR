@@ -541,8 +541,13 @@
     </div>
 
     <div class="card">
-      <h2 id="roster-title">Crew roster</h2>
-      <div id="roster"></div>
+      <div id="roster-toggle" style="cursor:pointer" role="button" tabindex="0" aria-expanded="false" aria-controls="roster-body">
+        <h2 style="margin-bottom:2px"><span id="roster-title">Crew roster</span> <span id="roster-chev" style="float:right">▸</span></h2>
+        <p class="muted small" style="margin-top:0">Tap to see everyone and their PPI.</p>
+      </div>
+      <div id="roster-body" class="hidden">
+        <div id="roster"></div>
+      </div>
     </div>
 
     <div class="card">

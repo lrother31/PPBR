@@ -41,6 +41,7 @@ let sessionPollTimer = null;  // 10s live-spots poll, only while the session vie
 let sessionBusy = false;      // a join/leave/cancel/start request is in flight
 let pendingSessionAction = null; // 'decline' | 'cancel' awaiting the confirm modal
 let crewScreen = 'menu';      // Crews tab: 'menu' (seshes + crews + add) | 'detail' (one crew's page)
+let rosterCrewId = null;      // roster dropdown resets collapsed when the crew/sesh changes
 let joinedCrewId = null;      // just joined by link/code — land on that crew's page
 let seshBackView = 'home';    // where Create a sesh was opened from
 let seshBackCrewId = null;    // ...or the crew page it was opened from, to go straight back there
@@ -388,6 +389,7 @@ function renderCrewScreen() {
 
 async function openCrewDetail(id) {
   crewAdminOpen = false; // Admin is collapsed every time a page opens
+  setRosterOpen(false); // ...and so is the roster
   await selectCrew(id);
   if (!currentCrew() || currentCrew().id !== id) { crewScreen = 'menu'; renderCrewScreen(); return false; }
   crewScreen = 'detail';
@@ -2263,6 +2265,19 @@ function renderCrewAdmin() {
   });
 }
 
+/* Crew/sesh roster dropdown (Larry, Dec 11, 2026): collapsed by
+   default so a big crew doesn't bury the rest of the page, with the
+   total still on the tab — "Crew roster (24)". This is only the
+   standing roster card: a format sesh's who's-here checklist and a
+   scheduled sesh's confirmed/waitlist stay visible where they are. */
+function setRosterOpen(open) {
+  const body = $('roster-body');
+  if (!body) return;
+  body.classList.toggle('hidden', !open);
+  $('roster-chev').textContent = open ? '▾' : '▸';
+  $('roster-toggle').setAttribute('aria-expanded', String(!!open));
+}
+
 function renderCrew() {
   const mq = $('ms-query'); if (mq) { mq.value = ''; $('ms-results').innerHTML = ''; $('ms-msg').textContent = ''; }
   renderMyCrews();
@@ -2270,6 +2285,8 @@ function renderCrew() {
   if (!crew || !crewDetail) {
     $('btn-leave-crew').classList.add('hidden');
     $('invite-crew-name').textContent = 'a crew';
+    rosterCrewId = null; setRosterOpen(false);
+    $('roster-title').textContent = 'Crew roster';
     $('roster').innerHTML = '<p class="muted">You haven\'t joined a crew yet — add one from the crew menu.</p>';
     $('activity').innerHTML = '';
     $('btn-create-crew-sesh').classList.add('hidden');
@@ -2318,7 +2335,8 @@ function renderCrew() {
   leaveBtn.classList.remove('hidden');
   $('invite-code').textContent = crew.joinCode;
   $('invite-qr').src = `/api/qr?text=${encodeURIComponent(joinUrl(crew.joinCode))}`;
-  $('roster-title').textContent = `${crew.name} roster (${crewDetail.roster.length})`;
+  if (rosterCrewId !== crew.id) { rosterCrewId = crew.id; setRosterOpen(false); }
+  $('roster-title').textContent = `${crew.kind === 'sesh' ? 'Sesh' : 'Crew'} roster (${crewDetail.roster.length})`;
   const wrap = $('roster');
   wrap.innerHTML = '';
   if (!crewDetail.roster.length) {
@@ -3689,6 +3707,11 @@ function wireEvents() {
     const body = $('dir-invite-body');
     body.classList.toggle('hidden');
     $('dir-invite-chev').textContent = body.classList.contains('hidden') ? '▸' : '▾';
+  });
+  const toggleRoster = () => setRosterOpen($('roster-body').classList.contains('hidden'));
+  $('roster-toggle').addEventListener('click', toggleRoster);
+  $('roster-toggle').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleRoster(); }
   });
   $('activity-toggle').addEventListener('click', () => {
     const body = $('activity-body');
